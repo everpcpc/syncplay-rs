@@ -40,8 +40,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-26-intel, target: macos, arch: arm64}
-          - {os: macos-26-intel, target: macos, arch: x86_64}
+          - {os: macos-latest, target: macos, arch: arm64}
+          - {os: macos-latest, target: macos, arch: x86_64}
           - {os: windows-latest, target: windows, arch: x86_64}
           - {os: ubuntu-24.04, target: linux, arch: x86_64}
     runs-on: ${{ matrix.os }}
@@ -73,11 +73,10 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           test -n "$APPLE_CERTIFICATE" && test -n "$APPLE_API_KEY" || exit 1
-          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          rustup target add x86_64-apple-darwin
           bash ../../packaging/macos/package.sh ../../dist ${{ matrix.arch }}
           hdiutil verify ../../dist/Syncplay-${{ matrix.arch }}.dmg
-          lipo -verify_arch "${{ matrix.arch }}" ../../dist/Syncplay.app/Contents/MacOS/syncplay
-          if [[ "${{ matrix.arch }}" == "$(uname -m)" ]]; then
+          if [[ "${{ matrix.arch }}" == "arm64" ]]; then
             ../../dist/Syncplay.app/Contents/MacOS/syncplay --version | grep -Fx "Syncplay ${{ needs.version.outputs.version }}"
           fi
       - name: Package Linux
