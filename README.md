@@ -6,10 +6,10 @@
 
 A modern, cross-platform Syncplay client built with Rust and [gpui-kit](https://github.com/longbridge/gpui-kit) (GPUI).
 
-[![Latest release](https://img.shields.io/github/v/release/everpcpc/syncplay-gpui)](https://github.com/everpcpc/syncplay-gpui/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/everpcpc/syncplay-rs)](https://github.com/everpcpc/syncplay-rs/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**[macOS (Apple Silicon)](https://github.com/everpcpc/syncplay-gpui/releases/latest/download/syncplay_aarch64.dmg) · [macOS (Intel)](https://github.com/everpcpc/syncplay-gpui/releases/latest/download/syncplay_x64.dmg) · [Windows](https://github.com/everpcpc/syncplay-gpui/releases/latest/download/syncplay_x64-setup.exe) · [Linux](https://github.com/everpcpc/syncplay-gpui/releases/latest/download/syncplay_x86_64-unknown-linux-gnu.tar.gz)**
+**[macOS (Apple Silicon)](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_aarch64.dmg) · [macOS (Intel)](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x64.dmg) · [Windows](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x64-setup.exe) · [Linux](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x86_64-unknown-linux-gnu.tar.gz)**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark.png">
@@ -24,15 +24,15 @@ Download the latest release for your platform — these links always point at th
 
 | Platform | Download |
 | --- | --- |
-| macOS (Apple silicon) | [syncplay_aarch64.dmg](https://github.com/everpcpc/syncplay-gpui/releases/latest/download/syncplay_aarch64.dmg) |
-| macOS (Intel) | [syncplay_x64.dmg](https://github.com/everpcpc/syncplay-gpui/releases/latest/download/syncplay_x64.dmg) |
-| Windows | [syncplay_x64-setup.exe](https://github.com/everpcpc/syncplay-gpui/releases/latest/download/syncplay_x64-setup.exe) |
-| Windows (portable) | [syncplay_x86_64-pc-windows-msvc.zip](https://github.com/everpcpc/syncplay-gpui/releases/latest/download/syncplay_x86_64-pc-windows-msvc.zip) |
-| Linux | [syncplay_x86_64-unknown-linux-gnu.tar.gz](https://github.com/everpcpc/syncplay-gpui/releases/latest/download/syncplay_x86_64-unknown-linux-gnu.tar.gz) |
+| macOS (Apple silicon) | [syncplay_aarch64.dmg](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_aarch64.dmg) |
+| macOS (Intel) | [syncplay_x64.dmg](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x64.dmg) |
+| Windows | [syncplay_x64-setup.exe](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x64-setup.exe) |
+| Windows (portable) | [syncplay_x86_64-pc-windows-msvc.zip](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x86_64-pc-windows-msvc.zip) |
+| Linux | [syncplay_x86_64-unknown-linux-gnu.tar.gz](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x86_64-unknown-linux-gnu.tar.gz) |
 
 macOS builds are Developer ID signed and notarized. Windows binaries are unsigned, so SmartScreen may warn on first run; the installer is per-user and needs no admin rights.
 
-The full asset list (including portable `tar.gz` / `zip` archives, which the in-app updater also consumes) is on the [releases page](https://github.com/everpcpc/syncplay-gpui/releases).
+The full asset list (including portable `tar.gz` / `zip` archives, which the in-app updater also consumes) is on the [releases page](https://github.com/everpcpc/syncplay-rs/releases).
 
 The app can update itself from the status bar (or automatically on startup) using the GitHub releases feed.
 

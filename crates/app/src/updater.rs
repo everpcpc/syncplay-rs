@@ -4,7 +4,7 @@ use self_update::{cargo_crate_version, VersionStatus};
 use rust_i18n::t;
 
 const REPO_OWNER: &str = "everpcpc";
-const REPO_NAME: &str = "syncplay-gpui";
+const REPO_NAME: &str = "syncplay-rs";
 
 // Release archives pack the binary under a syncplay/ directory.
 #[cfg(windows)]
