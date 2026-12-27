@@ -1,5 +1,9 @@
 name: Set up NSH
-description: Install the desktop toolchain used by Syncplay
+description: Install the desktop toolchain and configure Rust build caches
+inputs:
+  cache-rust:
+    description: Enable Cargo and sccache for jobs that compile the desktop app
+    default: "true"
 runs:
   using: composite
   steps:
@@ -7,7 +11,7 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y clang libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer-plugins-base1.0-dev libssl-dev
+        sudo apt-get install -y clang libclang-dev libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer-plugins-base1.0-dev libssl-dev
     - if: runner.os != 'Windows'
       shell: bash
       env:
@@ -22,3 +26,32 @@ runs:
       run: |
         Invoke-RestMethod "https://github.com/longbridge/nsh/releases/download/$env:NSH_VERSION/install.ps1" | Invoke-Expression
         "$env:LOCALAPPDATA\nsh\bin" >> $env:GITHUB_PATH
+    - name: Cache Cargo downloads
+      if: inputs.cache-rust == 'true'
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: syncplay-cargo
+        cache-targets: "false"
+        cache-bin: "false"
+        workspaces: |
+          .
+          apps/desktop/ext/syncplay-native
+    - name: Set up sccache
+      if: inputs.cache-rust == 'true'
+      uses: mozilla-actions/sccache-action@v0.0.11
+    - name: Use the toolchain compiler directly on Windows
+      if: runner.os == 'Windows' && inputs.cache-rust == 'true'
+      shell: pwsh
+      run: |
+        $rustc = rustup which rustc
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        "RUSTC=$rustc" >> $env:GITHUB_ENV
+    - name: Enable compiler caching for Cargo and NSH
+      if: inputs.cache-rust == 'true'
+      shell: bash
+      run: |
+        {
+          echo "CARGO_INCREMENTAL=0"
+          echo "RUSTC_WRAPPER=sccache"
+          echo "SCCACHE_GHA_ENABLED=true"
+        } >> "$GITHUB_ENV"

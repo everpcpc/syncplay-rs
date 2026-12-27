@@ -23,7 +23,8 @@ export function Updates() {
     const target = update();
     if (!target) return check(true);
     if (!target.canInstall) {
-      await openUrl(target.url).catch(fail);
+      // System installs need the matching installer, not the portable update archive.
+      await openUrl("https://github.com/everpcpc/syncplay-rs/releases/latest").catch(fail);
       return;
     }
     if (state() === "ready") {

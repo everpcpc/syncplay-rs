@@ -15,18 +15,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
 
     steps:
-    - uses: actions/checkout@v5
+    - uses: actions/checkout@v7
 
     - name: Setup Rust
       uses: dtolnay/rust-toolchain@stable
       with:
         components: rustfmt, clippy
-
-    - name: Cache Rust build artifacts
-      uses: Swatinem/rust-cache@v2
 
     - name: Setup nextest
       uses: taiki-e/install-action@nextest
@@ -41,4 +38,9 @@ jobs:
 
     - name: Package the native desktop app
       shell: bash
-      run: make build
+      run: |
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          bash packaging/linux/package.sh "$RUNNER_TEMP/dist"
+        else
+          make build
+        fi
