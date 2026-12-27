@@ -1,0 +1,44 @@
+{
+  "name": "Syncplay",
+  "id": "com.everpcpc.syncplay",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "syncplay-native": {
+      "path": "ext/syncplay-native"
+    }
+  },
+  "updater": {
+    "github": "everpcpc/syncplay-rs"
+  },
+  "theme": {
+    "cssVars": {
+      "light": {
+        "background": "#ffffff",
+        "foreground": "#1c2035",
+        "muted": "#f3f5fa",
+        "muted-foreground": "#677189",
+        "border": "#e1e5ef",
+        "primary": "#6053dd",
+        "accent": "#eeecff",
+        "accent-foreground": "#5547ca",
+        "destructive": "#c14357",
+        "success": "#138462",
+        "input": "#d6dceb"
+      },
+      "dark": {
+        "background": "#1b1e30",
+        "foreground": "#f0f1ff",
+        "muted": "#111423",
+        "muted-foreground": "#a3acc6",
+        "border": "#30354c",
+        "primary": "#6959e8",
+        "accent": "#35315b",
+        "accent-foreground": "#bcb4ff",
+        "destructive": "#ff93a2",
+        "success": "#55dcb1",
+        "input": "#404660"
+      }
+    }
+  }
+}

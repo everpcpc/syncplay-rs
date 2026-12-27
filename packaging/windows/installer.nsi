@@ -1,5 +1,5 @@
 ; Per-user Syncplay installer (no admin required).
-; Expects syncplay.exe next to this script; pass /DVERSION=x.y.z and
+; Expects the full NSH package in .\app; pass /DVERSION=x.y.z and
 ; /DOUTFILE=path on the makensis command line.
 
 Unicode true
@@ -27,31 +27,32 @@ RequestExecutionLevel user
 !insertmacro MUI_LANGUAGE "English"
 
 Section "Install"
-	SetOutPath "$INSTDIR"
-	File "syncplay.exe"
+	; Keep Uninstall.exe outside the directory replaced by nsh/updater.
+	SetOutPath "$INSTDIR\SyncplayDesktop"
+	File /r "app\*"
 	WriteUninstaller "$INSTDIR\Uninstall.exe"
 
 	CreateDirectory "$SMPROGRAMS\Syncplay"
-	CreateShortcut "$SMPROGRAMS\Syncplay\Syncplay.lnk" "$INSTDIR\syncplay.exe"
+	CreateShortcut "$SMPROGRAMS\Syncplay\Syncplay.lnk" "$INSTDIR\SyncplayDesktop\Syncplay.exe"
 	CreateShortcut "$SMPROGRAMS\Syncplay\Uninstall.lnk" "$INSTDIR\Uninstall.exe"
 
 	WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Syncplay" "DisplayName" "Syncplay"
-	WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Syncplay" "DisplayIcon" '"$INSTDIR\syncplay.exe",0'
+	WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Syncplay" "DisplayIcon" '"$INSTDIR\SyncplayDesktop\Syncplay.exe",0'
 	WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Syncplay" "UninstallString" '"$INSTDIR\Uninstall.exe"'
 	WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Syncplay" "DisplayVersion" "${VERSION}"
 	WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Syncplay" "NoModify" 1
 	WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Syncplay" "NoRepair" 1
 	; ani-cli discovers syncplay.exe through PATH. EnVar changes only the
 	; current user's environment, so installation still needs no elevation.
-	EnVar::AddValue "PATH" "$INSTDIR"
+	EnVar::AddValue "PATH" "$INSTDIR\SyncplayDesktop"
 	Pop $0
 	System::Call 'user32::SendMessageTimeout(i 0xFFFF, i 0x001A, i 0, t "Environment", i 0x0002, i 5000, *i .r1)'
 SectionEnd
 
 Section "Uninstall"
-	Delete "$INSTDIR\syncplay.exe"
+	RMDir /r "$INSTDIR\SyncplayDesktop"
 	Delete "$INSTDIR\Uninstall.exe"
-	EnVar::DeleteValue "PATH" "$INSTDIR"
+	EnVar::DeleteValue "PATH" "$INSTDIR\SyncplayDesktop"
 	Pop $0
 	System::Call 'user32::SendMessageTimeout(i 0xFFFF, i 0x001A, i 0, t "Environment", i 0x0002, i 5000, *i .r1)'
 	RMDir "$INSTDIR"

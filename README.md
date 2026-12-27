@@ -4,12 +4,10 @@
 
 # Syncplay
 
-A modern, cross-platform Syncplay client built with Rust and [gpui-kit](https://github.com/longbridge/gpui-kit) (GPUI).
+Watch videos together with synchronized playback, a shared playlist and room chat. Built with a Rust core and [NSH](https://nsh.dev/) TSX.
 
 [![Latest release](https://img.shields.io/github/v/release/everpcpc/syncplay-rs)](https://github.com/everpcpc/syncplay-rs/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-
-**[macOS (Apple Silicon)](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_aarch64.dmg) · [macOS (Intel)](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x64.dmg) · [Windows](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x64-setup.exe) · [Linux](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x86_64-unknown-linux-gnu.tar.gz)**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark.png">
@@ -20,71 +18,36 @@ A modern, cross-platform Syncplay client built with Rust and [gpui-kit](https://
 
 ## Installation
 
-Download the latest release for your platform — these links always point at the newest version:
+**Moving from 0.x to 1.0?** Quit the old client and install the new desktop app manually from [GitHub Releases](https://github.com/everpcpc/syncplay-rs/releases). You can keep using 0.x. The two versions use the same settings location.
 
-| Platform | Download |
+| Platform | Install |
 | --- | --- |
-| macOS (Apple silicon) | [syncplay_aarch64.dmg](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_aarch64.dmg) |
-| macOS (Intel) | [syncplay_x64.dmg](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x64.dmg) |
-| Windows | [syncplay_x64-setup.exe](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x64-setup.exe) |
-| Windows (portable) | [syncplay_x86_64-pc-windows-msvc.zip](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x86_64-pc-windows-msvc.zip) |
-| Linux | [syncplay_x86_64-unknown-linux-gnu.tar.gz](https://github.com/everpcpc/syncplay-rs/releases/latest/download/syncplay_x86_64-unknown-linux-gnu.tar.gz) |
+| macOS 14+ | Choose `Syncplay-arm64.dmg` for Apple silicon or `Syncplay-x86_64.dmg` for Intel. Copy Syncplay to Applications. |
+| Windows x64 | Run `Syncplay-setup.exe` for a per-user installation or extract the complete portable ZIP. Windows may warn about the unsigned executable. |
+| Linux x86_64 | Extract the Linux tarball and run `./syncplay` inside the extracted directory. Keep the adjacent `nsh` directory. The release targets Ubuntu 24.04 with GTK 4 and WebKitGTK 6. |
 
-macOS builds are Developer ID signed and notarized. Windows binaries are unsigned, so SmartScreen may warn on first run; the installer is per-user and needs no admin rights.
+Install a supported player such as [mpv](https://mpv.io/). Select it on first launch, then enter a Syncplay server, username and room. Everyone in the room needs access to the media. Add your local folders under **Settings → Player** to resolve shared playlist entries.
 
-The full asset list (including portable `tar.gz` / `zip` archives, which the in-app updater also consumes) is on the [releases page](https://github.com/everpcpc/syncplay-rs/releases).
+### Updates
 
-The app can update itself from the status bar (or automatically on startup) using the GitHub releases feed.
+The 1.x desktop app checks GitHub Releases on startup when enabled. You can also check from the status bar. Download the update and confirm the restart to replace the full application. The NSH updater verifies the archive against the size and SHA-256 in `latest.json`. If the app cannot update in place, install the latest release manually.
 
-## Overview
+## Development
 
-Syncplay is a modern, cross-platform Syncplay client written entirely in Rust. It provides synchronized video playback across multiple users in real time. The UI is built with GPUI (the framework powering Zed) via the gpui-kit component library; the Syncplay protocol engine, player control, and synchronization logic live in a headless core crate.
+Install stable Rust (1.97+), [NSH 0.10.1](https://nsh.dev/docs/installation/), Make, and [cargo-nextest](https://nexte.st/). See the [CI setup](.github/actions/setup-nsh/action.yml) for native dependencies.
 
-### Features
-
-- **Cross-platform**: Windows, macOS, and Linux
-- **Native UI**: Rust + GPUI (gpui-kit components)
-- **MPV Integration**: JSON IPC support (also VLC, MPlayer, MPC-HC/BE)
-- **Real-time Sync**: Threshold-based sync + slowdown
-- **Chat + Playlist**: Built-in chat and shared playlist
-
-## Quick Start
-
-### Prerequisites
-
-- **Rust**: 1.85 or later
-- **MPV**: Latest version with JSON IPC support
-
-### Development
-
-```bash
-# Run in development mode
-make run
+```sh
+make run     # Launch the development host
+make lint    # Rust formatting, Clippy and NSH checks
+make test    # Core, native extension and headless UI tests
+make build   # Package the local platform under apps/desktop/.nsh/out
 ```
 
-### Building
+### Architecture
 
-```bash
-# Build for production
-make build
-
-# Run tests
-make test
-
-# Lint
-make lint
-```
-
-## Architecture
-
-Cargo workspace with two crates:
-
-- `crates/core` (`syncplay-core`): headless Syncplay engine — protocol codec and connection lifecycle, sync engine, shared playlist state machine, media index, player backends (mpv JSON IPC, VLC, MPlayer, MPC), configuration persistence.
-- `crates/app` (`syncplay`): the GPUI desktop application. Core events reach the UI through an injected event sink; UI actions call back into the core's async command functions on a shared tokio runtime.
-
-## Protocol Compatibility
-
-This client is compatible with Syncplay protocol version 1.7.x and can connect to official Syncplay servers.
+- [syncplay-core](crates/core) implements the Syncplay 1.7.x protocol, synchronization, media indexing, configuration and player backends for mpv, VLC, MPlayer and MPC.
+- [syncplay-native](apps/desktop/ext/syncplay-native) owns the session, Tokio runtime, CLI, file pickers and the asynchronous bridge to NSH.
+- [The desktop app](apps/desktop) renders TSX and manages local input, navigation and updates.
 
 ## External Launchers
 
@@ -103,8 +66,8 @@ re-parsing, so audio, subtitle, and title options are preserved. These
 launch-specific overrides are not saved. Run `syncplay --help` for connection
 and player overrides.
 
-The Windows installer adds its installation directory to the current user's
-`PATH`; start a new terminal after installation so `ani-cli` can find
+The Windows installer adds the application directory to the current user's
+`PATH`. Start a new terminal after installation so `ani-cli` can find
 `syncplay.exe`. The macOS app uses the same executable path as the official
 client: `/Applications/Syncplay.app/Contents/MacOS/syncplay`.
 
@@ -119,6 +82,6 @@ Apache-2.0
 ## Acknowledgments
 
 - Original Syncplay project: https://syncplay.pl/
-- gpui-kit: https://github.com/longbridge/gpui-kit
-- GPUI (Zed Industries): https://github.com/zed-industries/zed
-- MPV player: https://mpv.io/
+- [NSH](https://nsh.dev/)
+- [mpv](https://mpv.io/)
+- [Lucide icons](https://lucide.dev/) · [License](apps/desktop/assets/lucide/LICENSE)

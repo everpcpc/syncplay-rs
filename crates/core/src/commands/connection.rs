@@ -5175,6 +5175,42 @@ mod lifecycle_tests {
     }
 
     #[tokio::test]
+    async fn untrusted_tls_certificate_stops_before_hello_and_disables_reconnect() {
+        use crate::network::fake_server::tls_fixture::FakeTlsSyncplayServer;
+
+        let state = AppState::new();
+        *state.fake_player_factory.lock() = Some(Arc::new(FakePlayerFactory::default()));
+        let mut server = FakeTlsSyncplayServer::start().await.unwrap();
+        // Unlike the successful upgrade test, do not trust the server's self-signed root.
+        connect_to_server_state(
+            server.host(),
+            server.port(),
+            "alice".into(),
+            "room".into(),
+            None,
+            &state,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            timeout(Duration::from_secs(3), server.next_received())
+                .await
+                .unwrap(),
+            Some(ProtocolMessage::TLS { .. })
+        ));
+        timeout(Duration::from_secs(3), async {
+            while state.connection.lock().is_some() || state.reconnect_state.lock().enabled {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("certificate validation failures must be terminal");
+        assert!(!*state.hello_sent.lock());
+        assert!(!state.reconnect_state.lock().running);
+        server.close();
+    }
+
+    #[tokio::test]
     async fn tls_runtime_branches_send_hello_or_drop_cleanly() {
         for (answer, expect_hello) in [
             ("unsupported", true),

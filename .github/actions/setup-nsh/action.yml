@@ -1,0 +1,24 @@
+name: Set up NSH
+description: Install the desktop toolchain used by Syncplay
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y clang libgtk-4-dev libwebkitgtk-6.0-dev libgstreamer-plugins-base1.0-dev libssl-dev
+    - if: runner.os != 'Windows'
+      shell: bash
+      env:
+        NSH_VERSION: v0.10.1
+      run: |
+        curl -fsSL "https://github.com/longbridge/nsh/releases/download/$NSH_VERSION/install.sh" | sh
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        NSH_VERSION: v0.10.1
+      run: |
+        Invoke-RestMethod "https://github.com/longbridge/nsh/releases/download/$env:NSH_VERSION/install.ps1" | Invoke-Expression
+        "$env:LOCALAPPDATA\nsh\bin" >> $env:GITHUB_PATH

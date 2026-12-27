@@ -31,20 +31,14 @@ jobs:
     - name: Setup nextest
       uses: taiki-e/install-action@nextest
 
-    - name: Install dependencies (Ubuntu)
-      if: matrix.os == 'ubuntu-latest'
+    - uses: ./.github/actions/setup-nsh
+
+    - name: Check core and desktop
+      shell: bash
       run: |
-        sudo apt-get update
-        sudo apt-get install -y libx11-xcb-dev libxkbcommon-x11-dev libxcb-xkb-dev libwayland-dev libvulkan-dev libfontconfig-dev libasound2-dev libssl-dev
+        make lint
+        make test
 
-    - name: Run Rust tests
-      run: cargo nextest run --workspace
-
-    - name: Run Rust clippy
-      run: cargo clippy --workspace --all-targets -- -D warnings
-
-    - name: Check Rust formatting
-      run: cargo fmt --all -- --check
-
-    - name: Build app
-      run: cargo build --release -p syncplay
+    - name: Package the native desktop app
+      shell: bash
+      run: make build

@@ -1,6 +1,7 @@
 use anyhow::{Context, Result};
 use futures::{SinkExt, StreamExt};
 use parking_lot::Mutex;
+use rustls::pki_types::CertificateDer;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
@@ -48,7 +49,7 @@ enum ConnectionCommand {
     #[cfg(test)]
     UpgradeTlsWithExtraRoots {
         domain: String,
-        extra_roots: Vec<rustls::Certificate>,
+        extra_roots: Vec<CertificateDer<'static>>,
         timeout: Duration,
         response: oneshot::Sender<Result<TlsInfo>>,
     },
@@ -83,30 +84,16 @@ impl Transport {
     async fn upgrade_tls_with_extra_roots(
         &mut self,
         domain: &str,
-        extra_roots: Vec<rustls::Certificate>,
+        extra_roots: Vec<CertificateDer<'static>>,
     ) -> Result<TlsInfo> {
         match std::mem::replace(self, Transport::Empty) {
             Transport::Plain(framed) => {
                 let framed = *framed;
                 let stream = framed.into_inner();
                 let connector = super::tls::create_tls_connector_with_extra_roots(extra_roots)?;
-                let domain = match domain.parse::<std::net::IpAddr>() {
-                    Ok(ip) => rustls::ServerName::IpAddress(ip),
-                    Err(_) => rustls::ServerName::try_from(domain)?,
-                };
-                let tls_stream = connector.connect(domain, stream).await?;
-                let protocol =
-                    tls_stream
-                        .get_ref()
-                        .1
-                        .protocol_version()
-                        .map(|version| match version {
-                            rustls::ProtocolVersion::TLSv1_2 => "TLSv1.2".to_string(),
-                            rustls::ProtocolVersion::TLSv1_3 => "TLSv1.3".to_string(),
-                            other => format!("{:?}", other),
-                        });
+                let (tls_stream, info) = super::tls::connect_tls(connector, stream, domain).await?;
                 *self = Transport::Tls(Box::new(Framed::new(tls_stream, SyncplayCodec::new())));
-                Ok(TlsInfo { protocol })
+                Ok(info)
             }
             Transport::Tls(framed) => {
                 *self = Transport::Tls(framed);
@@ -362,7 +349,7 @@ impl Connection {
         _extra_roots: I,
     ) -> Result<TlsInfo>
     where
-        I: IntoIterator<Item = rustls::Certificate> + Send + 'static,
+        I: IntoIterator<Item = CertificateDer<'static>> + Send + 'static,
     {
         let (tx, rx) = oneshot::channel();
         let domain = self.host.lock().clone();
@@ -382,11 +369,8 @@ impl Connection {
     }
 
     pub async fn upgrade_tls_with_timeout(&self, timeout_duration: Duration) -> Result<TlsInfo> {
-        self.upgrade_tls_with_timeout_and_extra_roots(
-            timeout_duration,
-            std::iter::empty::<rustls::Certificate>(),
-        )
-        .await
+        self.upgrade_tls_with_timeout_and_extra_roots(timeout_duration, [])
+            .await
     }
 
     #[cfg(test)]
@@ -396,7 +380,7 @@ impl Connection {
         extra_roots: I,
     ) -> Result<TlsInfo>
     where
-        I: IntoIterator<Item = rustls::Certificate> + Send + 'static,
+        I: IntoIterator<Item = CertificateDer<'static>> + Send + 'static,
     {
         let (tx, rx) = oneshot::channel();
         let domain = self.host.lock().clone();

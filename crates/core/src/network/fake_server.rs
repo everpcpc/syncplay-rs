@@ -222,38 +222,31 @@ async fn run_fake_server_connection(
 pub mod tls_fixture {
     use super::*;
     use rcgen::generate_simple_self_signed;
-    use rustls::{Certificate, PrivateKey, ServerConfig};
+    use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+    use rustls::ServerConfig;
     use std::sync::Arc;
     use tokio_rustls::TlsAcceptor;
 
     pub struct FakeTlsSyncplayServer {
         inner: FakeSyncplayServer,
-        root_certificate: Certificate,
+        root_certificate: CertificateDer<'static>,
     }
 
     impl FakeTlsSyncplayServer {
         pub async fn start() -> anyhow::Result<Self> {
             let certified_key = generate_simple_self_signed(vec!["127.0.0.1".to_string()])?;
-            let cert_der = certified_key.serialize_der()?;
-            let key_der = certified_key.serialize_private_key_der();
-            let root_certificate = Certificate(cert_der.clone());
-            Self::start_with_certificate(cert_der, key_der, root_certificate).await
-        }
-
-        async fn start_with_certificate(
-            cert_der: Vec<u8>,
-            key_der: Vec<u8>,
-            root_certificate: Certificate,
-        ) -> anyhow::Result<Self> {
+            let root_certificate = CertificateDer::from(certified_key.serialize_der()?);
+            let key = PrivatePkcs8KeyDer::from(certified_key.serialize_private_key_der());
             let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
             let address = listener.local_addr()?;
             let (received_tx, received_rx) = mpsc::unbounded_channel();
             let (outbound_tx, outbound_rx) = mpsc::unbounded_channel();
             let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-            let server_config = ServerConfig::builder()
-                .with_safe_defaults()
-                .with_no_client_auth()
-                .with_single_cert(vec![Certificate(cert_der)], PrivateKey(key_der))?;
+            let server_config =
+                ServerConfig::builder_with_provider(crate::network::tls::tls_provider())
+                    .with_safe_default_protocol_versions()?
+                    .with_no_client_auth()
+                    .with_single_cert(vec![root_certificate.clone()], key.into())?;
             let acceptor = TlsAcceptor::from(Arc::new(server_config));
 
             tokio::spawn(async move {
@@ -295,7 +288,7 @@ pub mod tls_fixture {
             self.inner.port()
         }
 
-        pub fn trusted_root(&self) -> Certificate {
+        pub fn trusted_root(&self) -> CertificateDer<'static> {
             self.root_certificate.clone()
         }
 

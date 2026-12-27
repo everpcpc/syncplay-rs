@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# Assemble Syncplay.app from a built binary and package it as a DMG.
-#
-# Usage: package.sh <binary> <version> <outdir> [arch]
-# arch defaults to uname -m; CI passes it explicitly because the x86_64
-# build is cross-compiled on an arm64 runner.
-#
+# Run from apps/desktop with the output directory and architecture.
+# NSH builds the full bundle. Notarize and staple before hashing the update.
 # With no Apple env vars set the app is ad-hoc signed (enough for local
 # testing). Set these to get a notarized Developer ID build:
 #   APPLE_CERTIFICATE           base64-encoded .p12 developer ID certificate
@@ -14,28 +10,10 @@
 #   APPLE_API_ISSUER            App Store Connect issuer UUID
 set -euo pipefail
 
-BINARY="$1"
-VERSION="$2"
-OUTDIR="$3"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+OUTDIR="$1"
+ARCH="$2"
 APP="$OUTDIR/Syncplay.app"
-
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BINARY" "$APP/Contents/MacOS/syncplay"
-sed "s/@VERSION@/$VERSION/g" "$SCRIPT_DIR/Info.plist" >"$APP/Contents/Info.plist"
-
-# The .icns is optional; a missing icon just falls back to the default.
-if command -v rsvg-convert >/dev/null 2>&1; then
-	ICONSET="$OUTDIR/icon.iconset"
-	mkdir -p "$ICONSET"
-	for size in 16 32 128 256 512; do
-		rsvg-convert -w "$size" -h "$size" "$SCRIPT_DIR/../../icon.svg" -o "$ICONSET/icon_${size}x${size}.png"
-		rsvg-convert -w $((size * 2)) -h $((size * 2)) "$SCRIPT_DIR/../../icon.svg" -o "$ICONSET/icon_${size}x${size}@2x.png"
-	done
-	iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/icon.icns"
-fi
-
+mkdir -p "$OUTDIR"
 IDENTITY=""
 if [ -n "${APPLE_CERTIFICATE:-}" ]; then
 	WORK="$(mktemp -d)"
@@ -55,8 +33,16 @@ else
 	IDENTITY="-"
 fi
 
-codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/syncplay"
-codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+nsh package --target macos --arch "$ARCH" --icon assets/syncplay.svg --sign "$IDENTITY" --out "$OUTDIR"
+# External launchers use the lowercase executable even on case-sensitive disks.
+mv "$APP/Contents/MacOS/Syncplay" "$APP/Contents/MacOS/.runner"
+mv "$APP/Contents/MacOS/.runner" "$APP/Contents/MacOS/syncplay"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable syncplay' "$APP/Contents/Info.plist"
+if [ "$IDENTITY" = "-" ]; then
+	codesign --force --sign - "$APP"
+else
+	codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+fi
 codesign --verify --deep --strict --verbose=2 "$APP"
 
 if [ "$IDENTITY" != "-" ] && [ -n "${APPLE_API_KEY:-}" ]; then
@@ -74,11 +60,10 @@ if [ "$IDENTITY" != "-" ] && [ -n "${APPLE_API_KEY:-}" ]; then
 	xcrun stapler staple "$APP"
 fi
 
-ARCH="${4:-$(uname -m)}"
-# The DMG name stays version-less on purpose: the updater matches assets by
-# target substring, and stable names make /releases/latest/download/ links work.
-DMG="$OUTDIR/syncplay_${ARCH}.dmg"
-rm -f "$DMG"
+archives=("$OUTDIR"/*-macos-*.tar.gz)
+test "${#archives[@]}" -eq 1 && test -f "${archives[0]}" || exit 1
+COPYFILE_DISABLE=1 tar -czf "${archives[0]}" -C "$OUTDIR" Syncplay.app
+DMG="$OUTDIR/Syncplay-$ARCH.dmg"
 hdiutil create -volname Syncplay -srcfolder "$APP" -ov -format UDZO "$DMG"
 if [ "$IDENTITY" != "-" ]; then
 	codesign --force --sign "$IDENTITY" "$DMG"

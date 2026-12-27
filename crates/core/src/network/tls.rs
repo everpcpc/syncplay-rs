@@ -1,5 +1,8 @@
 use anyhow::Result;
-use rustls::{Certificate, ClientConfig, OwnedTrustAnchor, RootCertStore};
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::{ClientConfig, RootCertStore};
+use rustls_native_certs::CertificateResult;
 use std::sync::Arc;
 use tokio::net::TcpStream;
 use tokio_rustls::{client::TlsStream, TlsConnector};
@@ -9,80 +12,73 @@ pub struct TlsInfo {
     pub protocol: Option<String>,
 }
 
-/// Create a TLS connector with system and bundled Mozilla root certificates
+// NSH and reqwest use ring. Keep the same backend without installing a
+// process-wide default or adding a second provider to the desktop binary.
+#[expect(
+    deprecated,
+    reason = "ring lacks post-quantum key exchange but is the host's TLS backend"
+)]
+pub(super) fn tls_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
+/// Create a TLS connector with system and bundled Mozilla root certificates.
 pub fn create_tls_connector() -> Result<TlsConnector> {
-    create_tls_connector_with_extra_roots(std::iter::empty::<Certificate>())
+    create_tls_connector_with_extra_roots([])
 }
 
 pub fn create_tls_connector_with_extra_roots<I>(extra_roots: I) -> Result<TlsConnector>
 where
-    I: IntoIterator<Item = Certificate>,
+    I: IntoIterator<Item = CertificateDer<'static>>,
 {
-    let native_roots = native_roots_or_empty(rustls_native_certs::load_native_certs());
-    let root_store = build_root_cert_store(native_roots, extra_roots)?;
+    let root_store = build_root_cert_store(rustls_native_certs::load_native_certs(), extra_roots)?;
 
-    let config = ClientConfig::builder()
-        .with_safe_defaults()
+    let config = ClientConfig::builder_with_provider(tls_provider())
+        .with_safe_default_protocol_versions()?
         .with_root_certificates(root_store)
         .with_no_client_auth();
 
     Ok(TlsConnector::from(Arc::new(config)))
 }
 
-/// An unreadable OS store must not disable TLS: the bundled Mozilla roots still
-/// cover public CAs (the official client relies on a bundled store too). For
-/// example, `SSL_CERT_FILE` set to an empty string makes the native loader fail.
-fn native_roots_or_empty(
-    result: std::io::Result<Vec<rustls_native_certs::Certificate>>,
-) -> Vec<Certificate> {
-    match result {
-        Ok(certs) => certs.into_iter().map(|cert| Certificate(cert.0)).collect(),
-        Err(error) => {
-            tracing::warn!("Failed to load system root certificates, using bundled roots: {error}");
-            Vec::new()
-        }
+fn build_root_cert_store(
+    native: CertificateResult,
+    extra_roots: impl IntoIterator<Item = CertificateDer<'static>>,
+) -> Result<RootCertStore> {
+    // A platform store can return both valid certificates and load errors.
+    for error in native.errors {
+        tracing::warn!("Failed to load a system root certificate: {error}");
     }
-}
-
-fn build_root_cert_store<N, E>(native_roots: N, extra_roots: E) -> Result<RootCertStore>
-where
-    N: IntoIterator<Item = Certificate>,
-    E: IntoIterator<Item = Certificate>,
-{
     let mut root_store = RootCertStore::empty();
-    for cert in native_roots {
-        // One malformed OS certificate must not discard the rest of the store.
-        if let Err(error) = root_store.add(&cert) {
+    for cert in native.certs {
+        if let Err(error) = root_store.add(cert) {
             tracing::warn!("Skipping unparsable system root certificate: {error}");
         }
     }
 
-    // Bundled roots cover public CAs missing from an OS store while preserving local roots.
-    root_store.add_trust_anchors(webpki_roots::TLS_SERVER_ROOTS.iter().map(|anchor| {
-        OwnedTrustAnchor::from_subject_spki_name_constraints(
-            anchor.subject,
-            anchor.spki,
-            anchor.name_constraints,
-        )
-    }));
-
+    // Public CAs remain available even if the entire OS store is unreadable.
+    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     for cert in extra_roots {
-        root_store.add(&cert)?;
+        root_store.add(cert)?;
     }
     Ok(root_store)
 }
 
-/// Upgrade a TCP stream to TLS
+/// Upgrade a TCP stream to TLS.
 pub async fn upgrade_to_tls(
     stream: TcpStream,
     domain: &str,
 ) -> Result<(TlsStream<TcpStream>, TlsInfo)> {
-    let connector = create_tls_connector()?;
-    let domain = match domain.parse::<std::net::IpAddr>() {
-        Ok(ip) => rustls::ServerName::IpAddress(ip),
-        Err(_) => rustls::ServerName::try_from(domain)?,
-    };
-    let tls_stream = connector.connect(domain, stream).await?;
+    connect_tls(create_tls_connector()?, stream, domain).await
+}
+
+pub(super) async fn connect_tls(
+    connector: TlsConnector,
+    stream: TcpStream,
+    domain: &str,
+) -> Result<(TlsStream<TcpStream>, TlsInfo)> {
+    let name = ServerName::try_from(domain.to_owned())?;
+    let tls_stream = connector.connect(name, stream).await?;
     let protocol = tls_stream
         .get_ref()
         .1
@@ -90,7 +86,7 @@ pub async fn upgrade_to_tls(
         .map(|version| match version {
             rustls::ProtocolVersion::TLSv1_2 => "TLSv1.2".to_string(),
             rustls::ProtocolVersion::TLSv1_3 => "TLSv1.3".to_string(),
-            other => format!("{:?}", other),
+            other => format!("{other:?}"),
         });
     Ok((tls_stream, TlsInfo { protocol }))
 }
@@ -99,33 +95,43 @@ pub async fn upgrade_to_tls(
 mod tests {
     use super::*;
 
+    fn unreadable_store() -> CertificateResult {
+        let mut result = CertificateResult::default();
+        result.errors.push(rustls_native_certs::Error {
+            context: "reading certificate store",
+            kind: rustls_native_certs::ErrorKind::Io {
+                inner: std::io::ErrorKind::NotFound.into(),
+                path: "missing.pem".into(),
+            },
+        });
+        result
+    }
+
     #[test]
     fn unreadable_native_store_falls_back_to_bundled_roots() {
-        let native = native_roots_or_empty(Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
-        assert!(native.is_empty());
-        let roots = build_root_cert_store(native, std::iter::empty::<Certificate>()).unwrap();
+        let roots = build_root_cert_store(unreadable_store(), []).unwrap();
         assert_eq!(roots.len(), webpki_roots::TLS_SERVER_ROOTS.len());
     }
 
     #[test]
-    fn malformed_native_root_is_skipped() {
-        let roots = build_root_cert_store(
-            [Certificate(b"not a certificate".to_vec())],
-            std::iter::empty::<Certificate>(),
-        )
-        .unwrap();
-        assert_eq!(roots.len(), webpki_roots::TLS_SERVER_ROOTS.len());
+    fn malformed_native_root_and_load_error_do_not_discard_valid_roots() {
+        let mut native = unreadable_store();
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        native.certs.push(b"not a certificate".to_vec().into());
+        native.certs.push(cert.serialize_der().unwrap().into());
+        let roots = build_root_cert_store(native, []).unwrap();
+        assert_eq!(roots.len(), webpki_roots::TLS_SERVER_ROOTS.len() + 1);
+    }
+
+    #[test]
+    fn malformed_explicit_root_is_rejected() {
+        let bad = CertificateDer::from(b"not a certificate".to_vec());
+        assert!(build_root_cert_store(CertificateResult::default(), [bad]).is_err());
     }
 
     #[test]
     fn bundled_roots_include_gts_without_native_roots() {
-        let roots = build_root_cert_store(
-            std::iter::empty::<Certificate>(),
-            std::iter::empty::<Certificate>(),
-        )
-        .unwrap();
-
-        assert_eq!(roots.len(), webpki_roots::TLS_SERVER_ROOTS.len());
+        let roots = build_root_cert_store(CertificateResult::default(), []).unwrap();
         let gts_root = webpki_roots::TLS_SERVER_ROOTS
             .iter()
             .find(|anchor| {
@@ -135,9 +141,6 @@ mod tests {
                     .any(|window| window == b"GTS Root R1")
             })
             .expect("Mozilla roots should include GTS Root R1");
-        assert!(roots.roots.iter().any(|root| {
-            let subject: &[u8] = root.subject().as_ref();
-            subject.ends_with(gts_root.subject)
-        }));
+        assert!(roots.roots.contains(gts_root));
     }
 }

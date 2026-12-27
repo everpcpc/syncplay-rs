@@ -1,22 +1,13 @@
 name: Release
 
-# Publishes a GitHub release for the app version in crates/app/Cargo.toml,
-# skipping when that release already exists: the matrix builds first and the
-# release is created only after every platform succeeded, so a published
-# release never ships with missing assets (the in-app updater polls releases
-# and would hit 404s). `gh release create` creates the tag itself, pointing
-# at the triggering commit.
 on:
   push:
     branches: [main]
-    paths: [crates/app/Cargo.toml, .github/workflows/release.yml]
+    paths: [apps/desktop/nsh.json, .github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:
-  contents: write
-
-env:
-  CARGO_TERM_COLOR: always
+  contents: read
 
 concurrency:
   group: release
@@ -24,83 +15,56 @@ concurrency:
 
 jobs:
   version:
-    name: Check Version
     runs-on: ubuntu-latest
     outputs:
-      skip: ${{ steps.check.outputs.skip }}
-      version: ${{ steps.check.outputs.version }}
+      version: ${{ steps.version.outputs.version }}
+      skip: ${{ steps.version.outputs.skip }}
     steps:
       - uses: actions/checkout@v5
-
-      # The only guard is release-exists (not "version changed"): a failed run
-      # leaves no release, and this check must not block the fixed re-run then.
-      - name: Check version
-        id: check
+      - id: version
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=$(grep -m1 '^version' crates/app/Cargo.toml | cut -d'"' -f2)
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-
-          if gh release view "v$VERSION" > /dev/null 2>&1; then
-            echo "::notice::release v$VERSION already exists, skipping"
-            echo "skip=true" >> $GITHUB_OUTPUT
-          else
-            echo "skip=false" >> $GITHUB_OUTPUT
+          version=$(jq -r .version apps/desktop/nsh.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Fx "version = \"$version\"" apps/desktop/ext/syncplay-native/Cargo.toml
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
           fi
 
   build:
-    name: Build (${{ matrix.target }})
     needs: version
     if: needs.version.outputs.skip != 'true'
-    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            archive: tar.gz
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            archive: tar.gz
-            dmg_arch: x64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            archive: tar.gz
-            dmg_arch: aarch64
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            archive: zip
-
+          - {os: macos-latest, target: macos, arch: arm64}
+          - {os: macos-latest, target: macos, arch: x86_64}
+          - {os: windows-latest, target: windows, arch: x86_64}
+          - {os: ubuntu-24.04, target: linux, arch: x86_64}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
         with:
-          targets: ${{ matrix.target }}
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
-
-      - name: Install dependencies (Ubuntu)
-        if: matrix.os == 'ubuntu-latest'
+          key: ${{ matrix.arch }}
+          workspaces: |
+            apps/desktop/ext/syncplay-native
+            . -> apps/desktop/target
+      - uses: ./.github/actions/setup-nsh
+      - name: Test desktop
+        working-directory: apps/desktop
+        env:
+          SYNCPLAY_EPHEMERAL: '1'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libx11-xcb-dev libxkbcommon-x11-dev libxcb-xkb-dev libwayland-dev libvulkan-dev libfontconfig-dev libasound2-dev libssl-dev
-
-      - name: Install librsvg (macOS)
-        if: matrix.os == 'macos-latest'
-        run: brew install librsvg
-
-      - name: Build app
-        run: cargo build --release -p syncplay --target ${{ matrix.target }}
-
-      - name: Sign and package macOS app + DMG
-        if: matrix.os == 'macos-latest'
+          nsh check
+          nsh test
+      - name: Package macOS
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -108,26 +72,28 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
-          bash packaging/macos/package.sh \
-            target/${{ matrix.target }}/release/syncplay \
-            ${{ needs.version.outputs.version }} \
-            dist \
-            ${{ matrix.dmg_arch }}
-
-      - name: Package updater archive (Unix)
-        if: matrix.archive == 'tar.gz'
+          test -n "$APPLE_CERTIFICATE" && test -n "$APPLE_API_KEY" || exit 1
+          rustup target add x86_64-apple-darwin
+          bash ../../packaging/macos/package.sh ../../dist ${{ matrix.arch }}
+          hdiutil verify ../../dist/Syncplay-${{ matrix.arch }}.dmg
+          if [[ "${{ matrix.arch }}" == "arm64" ]]; then
+            ../../dist/Syncplay.app/Contents/MacOS/syncplay --version | grep -Fx "Syncplay ${{ needs.version.outputs.version }}"
+          fi
+      - name: Package Linux
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
         run: |
-          mkdir -p dist/syncplay
-          cp target/${{ matrix.target }}/release/syncplay dist/syncplay/
-          tar -czf syncplay_${{ matrix.target }}.tar.gz -C dist syncplay
-
-      - name: Package updater archive + installer (Windows)
-        if: matrix.os == 'windows-latest'
+          nsh package --target linux --name syncplay --icon assets/syncplay.svg
+          mkdir -p ../../dist
+          cp .nsh/out/*-linux-x86_64.tar.gz ../../dist/
+      - name: Package Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          mkdir -p dist/syncplay
-          cp target/${{ matrix.target }}/release/syncplay.exe dist/syncplay/
-          Compress-Archive -Path dist/syncplay -DestinationPath syncplay_${{ matrix.target }}.zip
-          cp target/${{ matrix.target }}/release/syncplay.exe packaging/windows/syncplay.exe
+          nsh package apps/desktop --target windows --icon apps/desktop/assets/syncplay.svg --out dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path dist/Syncplay/Syncplay.exe)) { throw "Missing Syncplay executable" }
+          Copy-Item dist/Syncplay packaging/windows/app -Recurse
           # NSIS is not in the runner image anymore; chocolatey provides it.
           choco install nsis --no-progress -y
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
@@ -142,49 +108,50 @@ jobs:
               Copy-Item $_.FullName "C:\Program Files (x86)\NSIS\Plugins\amd64-unicode\EnVar.dll" -Force
             }
           }
-          $outfile = "${{ github.workspace }}\syncplay_x64-setup.exe"
+          $outfile = "${{ github.workspace }}\dist\Syncplay-setup.exe"
           & $makensis /DVERSION=${{ needs.version.outputs.version }} /DOUTFILE="$outfile" packaging\windows\installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        shell: pwsh
 
-      - name: Upload artifact (updater archive)
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
-          name: syncplay-${{ matrix.target }}
-          path: syncplay_${{ matrix.target }}.${{ matrix.archive }}
-
-      - name: Upload artifact (DMG)
-        if: matrix.os == 'macos-latest'
-        uses: actions/upload-artifact@v7
-        with:
-          name: syncplay-dmg-${{ matrix.dmg_arch }}
-          path: dist/syncplay_${{ matrix.dmg_arch }}.dmg
-
-      - name: Upload artifact (Windows installer)
-        if: matrix.os == 'windows-latest'
-        uses: actions/upload-artifact@v7
-        with:
-          name: syncplay-windows-installer
-          path: syncplay_x64-setup.exe
+          name: desktop-${{ matrix.target }}-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            dist/*-windows-x86_64.zip
+            dist/*-linux-x86_64.tar.gz
+            dist/*-macos-*.tar.gz
+            dist/*.dmg
+            dist/Syncplay-setup.exe
 
   release:
-    name: Create Release
-    # runs only when every platform build succeeded; a failed build leaves no
-    # release and no tag, so a fixed re-run is not blocked by a partial release
     needs: [version, build]
-    if: needs.version.outputs.skip != 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v5
-
+      - uses: ./.github/actions/setup-nsh
       - uses: actions/download-artifact@v8
         with:
-          pattern: syncplay-*
+          pattern: desktop-*
           merge-multiple: true
-          path: artifacts
-
-      - name: Create Release
-        run: gh release create "$TAG" --title "Release $TAG" --generate-notes --target "$GITHUB_SHA" artifacts/*
+          path: dist
+      - name: Generate and validate NSH update manifest
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          nsh update-manifest --entry apps/desktop --out dist \
+            --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION" \
+            dist/*.tar.gz dist/*.zip
+          jq -e --arg v "$VERSION" '.version == $v and (.platforms | keys) == ["linux-x86_64","macos-aarch64","macos-x86_64","windows-x86_64"]' dist/latest.json
+          test -s dist/Syncplay-setup.exe
+          test -s dist/Syncplay-arm64.dmg
+          test -s dist/Syncplay-x86_64.dmg
+      - name: Publish complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.version.outputs.version }}
+        run: |
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "Syncplay $TAG" \
+            --notes "Moving from 0.x? Download and install the new desktop app manually. Future 1.x releases use the built-in NSH updater." \
+            --generate-notes dist/*
