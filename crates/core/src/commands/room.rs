@@ -8,7 +8,7 @@ use crate::commands::connection::{
 use crate::config::save_config;
 use crate::network::messages::{ProtocolMessage, ReadyState, RoomInfo, SetMessage};
 use crate::utils::parse_controlled_room_input;
-use rand::Rng;
+use rand::RngExt;
 use std::sync::Arc;
 
 pub async fn change_room(room: String, state: &Arc<AppState>) -> Result<(), String> {
@@ -162,11 +162,11 @@ fn ensure_managed_rooms_supported(state: &Arc<AppState>) -> Result<(), String> {
 }
 
 fn generate_control_password() -> String {
-    let mut rng = rand::thread_rng();
-    let first = rng.gen_range(b'A'..=b'Z') as char;
-    let second = rng.gen_range(b'A'..=b'Z') as char;
-    let first_number = rng.gen_range(0..=999);
-    let second_number = rng.gen_range(0..=999);
+    let mut rng = rand::rng();
+    let first = rng.random_range(b'A'..=b'Z') as char;
+    let second = rng.random_range(b'A'..=b'Z') as char;
+    let first_number = rng.random_range(0..=999);
+    let second_number = rng.random_range(0..=999);
     format!("{first}{second}-{first_number:03}-{second_number:03}")
 }
 

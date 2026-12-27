@@ -107,21 +107,26 @@ pub fn strip_filename(filename: &str, strip_url: bool) -> String {
     regex.replace_all(&base, "").to_string()
 }
 
+pub(crate) fn lower_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(hex, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    hex
+}
+
+fn privacy_hash(value: &str) -> String {
+    // Syncplay sends the first 12 lowercase hex digits of the SHA-256 digest.
+    lower_hex(&Sha256::digest(value.as_bytes())[..6])
+}
+
 pub fn hash_filename(filename: &str, strip_url: bool) -> String {
-    let stripped = strip_filename(filename, strip_url);
-    let mut hasher = Sha256::new();
-    hasher.update(stripped.as_bytes());
-    let digest = hasher.finalize();
-    let hex = format!("{:x}", digest);
-    hex.chars().take(12).collect()
+    privacy_hash(&strip_filename(filename, strip_url))
 }
 
 pub fn hash_filesize(size: u64) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(size.to_string().as_bytes());
-    let digest = hasher.finalize();
-    let hex = format!("{:x}", digest);
-    hex.chars().take(12).collect()
+    privacy_hash(&size.to_string())
 }
 
 pub fn apply_privacy(
@@ -304,6 +309,11 @@ mod tests {
     fn test_hash_filename() {
         let hashed = hash_filename("Movie File.mp4", true);
         assert_eq!(hashed.len(), 12);
+    }
+
+    #[test]
+    fn hash_filesize_matches_syncplay_decimal_encoding() {
+        assert_eq!(hash_filesize(123_456), "8d969eef6eca");
     }
 
     #[test]

@@ -235,8 +235,8 @@ pub mod tls_fixture {
     impl FakeTlsSyncplayServer {
         pub async fn start() -> anyhow::Result<Self> {
             let certified_key = generate_simple_self_signed(vec!["127.0.0.1".to_string()])?;
-            let root_certificate = CertificateDer::from(certified_key.serialize_der()?);
-            let key = PrivatePkcs8KeyDer::from(certified_key.serialize_private_key_der());
+            let root_certificate = CertificateDer::from(certified_key.cert);
+            let key = PrivatePkcs8KeyDer::from(certified_key.signing_key.serialize_der());
             let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
             let address = listener.local_addr()?;
             let (received_tx, received_rx) = mpsc::unbounded_channel();
