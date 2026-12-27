@@ -1707,6 +1707,7 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let socket_path = temp_dir.path().join("mpv.sock");
         let listener = tokio::net::UnixListener::bind(&socket_path).unwrap();
+        let (drain_tx, drain_rx) = oneshot::channel();
         let server = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
             let (read_half, mut write_half) = tokio::io::split(stream);
@@ -1723,7 +1724,9 @@ mod tests {
                 .await
                 .unwrap();
 
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            // Serialization can outlast a fixed sleep on slower hosts. Keep the
+            // socket blocked until the writer has reported its timeout.
+            drain_rx.await.unwrap();
             let mut incomplete_frame = Vec::new();
             let _ = timeout(
                 Duration::from_millis(100),
@@ -1751,6 +1754,7 @@ mod tests {
         assert_eq!(ipc.send_gate.lock().in_flight, None);
         assert!(!ipc.load_events.lock().loads.contains_key(&7));
 
+        drain_tx.send(()).unwrap();
         let incomplete_frame = timeout(Duration::from_secs(2), server)
             .await
             .unwrap()
