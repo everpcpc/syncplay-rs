@@ -6,11 +6,11 @@ updates:
       - "/apps/desktop/ext/syncplay-native"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 1
     groups:
-      rust-minor-patch:
+      cargo-dependencies:
         applies-to: "version-updates"
         patterns: ["*"]
-        update-types: ["minor", "patch"]
     ignore:
       # Upgrade nsh-core with the CLI in setup-nsh. Keep security fixes eligible.
       - dependency-name: "nsh-core"
@@ -23,8 +23,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    open-pull-requests-limit: 1
     groups:
-      actions-minor-patch:
+      github-actions:
         applies-to: "version-updates"
         patterns: ["*"]
-        update-types: ["minor", "patch"]
