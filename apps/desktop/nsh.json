@@ -9,7 +9,8 @@
     }
   },
   "updater": {
-    "github": "everpcpc/syncplay-rs"
+    "github": "everpcpc/syncplay-rs",
+    "publicKey": "/SmrljBL3tJNWi1YwGc52gpvFjPCI1ufz0oQTI0/UAA="
   },
   "theme": {
     "cssVars": {

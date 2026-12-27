@@ -24,13 +24,17 @@ Watch videos together with synchronized playback, a shared playlist and room cha
 | --- | --- |
 | macOS 14+ | Choose `Syncplay-arm64.dmg` for Apple silicon or `Syncplay-x86_64.dmg` for Intel. Copy Syncplay to Applications. |
 | Windows x64 | Run `Syncplay-setup.exe` for a per-user installation or extract the complete portable ZIP. Windows may warn about the unsigned executable. |
-| Linux x86_64 | Extract the Linux tarball and run `./syncplay` inside the extracted directory. Keep the adjacent `nsh` directory. The release targets Ubuntu 24.04 with GTK 4 and WebKitGTK 6. |
+| Linux x86_64 and ARM64 | Install the matching `.deb` or `.rpm`, or extract the tarball and run `./syncplay` alongside its `nsh` directory. Builds target Ubuntu 24.04 with GTK 4 and WebKitGTK 6. Version 1.0.0 only provides the x86_64 tarball. ARM64 and system packages start with the next release. |
 
 Install a supported player such as [mpv](https://mpv.io/). Select it on first launch, then enter a Syncplay server, username and room. Everyone in the room needs access to the media. Add your local folders under **Settings → Player** to resolve shared playlist entries.
 
 ### Updates
 
-The 1.x desktop app checks GitHub Releases on startup when enabled. You can also check from the status bar. Download the update and confirm the restart to replace the full application. The NSH updater verifies the archive against the size and SHA-256 in `latest.json`. If the app cannot update in place, install the latest release manually.
+The 1.x desktop app checks GitHub Releases on startup when enabled. You can also check from the status bar. Download the update and confirm the restart to replace the full application. For system installs such as Linux `.deb` and `.rpm`, open the release page from the app and install the matching package.
+
+The updater checks the archive size and SHA-256 against `latest.json`. Clients built after 1.0.0 also verify `latest.json.sig` with the embedded public key. The first upgrade from 1.0.0 uses the original checksum-only updater.
+
+Starting with the release after 1.0.0, portable downloads have stable names under `https://github.com/everpcpc/syncplay-rs/releases/latest/download/`. Use `Syncplay-linux-x64.tar.gz`, `Syncplay-linux-arm64.tar.gz` or `Syncplay-windows-x64.zip`. Download `SHA256SUMS` alongside the file to check it with `sha256sum --ignore-missing -c SHA256SUMS`.
 
 ## Development
 

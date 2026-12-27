@@ -44,6 +44,7 @@ jobs:
           - {os: macos-latest, target: macos, arch: x86_64}
           - {os: windows-latest, target: windows, arch: x86_64}
           - {os: ubuntu-24.04, target: linux, arch: x86_64}
+          - {os: ubuntu-24.04-arm, target: linux, arch: aarch64}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -81,11 +82,7 @@ jobs:
           fi
       - name: Package Linux
         if: runner.os == 'Linux'
-        working-directory: apps/desktop
-        run: |
-          nsh package --target linux --name syncplay --icon assets/syncplay.svg
-          mkdir -p ../../dist
-          cp .nsh/out/*-linux-x86_64.tar.gz ../../dist/
+        run: bash packaging/linux/package.sh dist
       - name: Package Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -118,7 +115,9 @@ jobs:
           if-no-files-found: error
           path: |
             dist/*-windows-x86_64.zip
-            dist/*-linux-x86_64.tar.gz
+            dist/*-linux-*.tar.gz
+            dist/*.deb
+            dist/*.rpm
             dist/*-macos-*.tar.gz
             dist/*.dmg
             dist/Syncplay-setup.exe
@@ -136,17 +135,11 @@ jobs:
           pattern: desktop-*
           merge-multiple: true
           path: dist
-      - name: Generate and validate NSH update manifest
+      - name: Sign the NSH update manifest and checksum release files
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          nsh update-manifest --entry apps/desktop --out dist \
-            --base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION" \
-            dist/*.tar.gz dist/*.zip
-          jq -e --arg v "$VERSION" '.version == $v and (.platforms | keys) == ["linux-x86_64","macos-aarch64","macos-x86_64","windows-x86_64"]' dist/latest.json
-          test -s dist/Syncplay-setup.exe
-          test -s dist/Syncplay-arm64.dmg
-          test -s dist/Syncplay-x86_64.dmg
+          NSH_UPDATE_KEY: ${{ secrets.NSH_UPDATE_KEY }}
+        run: bash packaging/prepare-release.sh dist
       - name: Publish complete release
         env:
           GH_TOKEN: ${{ github.token }}
