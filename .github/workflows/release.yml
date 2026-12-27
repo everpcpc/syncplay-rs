@@ -49,12 +49,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.arch }}
-          workspaces: |
-            apps/desktop/ext/syncplay-native
-            . -> apps/desktop/target
       - uses: ./.github/actions/setup-nsh
       - name: Test desktop
         working-directory: apps/desktop
@@ -130,6 +124,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/setup-nsh
+        with:
+          cache-rust: "false"
       - uses: actions/download-artifact@v8
         with:
           pattern: desktop-*
