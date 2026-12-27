@@ -8,7 +8,6 @@ use crate::network::messages::{PlaylistChange, PlaylistIndexUpdate, ProtocolMess
 use crate::player::controller::resolve_media_path;
 use crate::utils::{is_music_file, is_url};
 use rand::seq::SliceRandom;
-use rand::thread_rng;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 #[cfg(test)]
@@ -262,7 +261,7 @@ pub async fn update_playlist(
         }
         "shuffle" => {
             apply_playlist_edit_local(state, true, |items, _| {
-                items.shuffle(&mut thread_rng());
+                items.shuffle(&mut rand::rng());
                 Ok(())
             })
             .await?;
@@ -275,7 +274,7 @@ pub async fn update_playlist(
                 let split_point = current_index + 1;
                 if split_point < items.len() {
                     let mut tail = items.split_off(split_point);
-                    tail.shuffle(&mut thread_rng());
+                    tail.shuffle(&mut rand::rng());
                     items.extend(tail);
                 }
                 Ok(())

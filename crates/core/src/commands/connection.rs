@@ -20,8 +20,8 @@ use crate::player::backend::PlayerBackend;
 use crate::player::controller::{ensure_player_connected_for_session, stop_player};
 use crate::player::properties::PlayerState;
 use crate::utils::{
-    is_controlled_room, parse_controlled_room_input, same_filename, strip_control_password,
-    version_meets_min,
+    is_controlled_room, lower_hex, parse_controlled_room_input, same_filename,
+    strip_control_password, version_meets_min,
 };
 use md5::{Digest, Md5};
 use serde_json::Value;
@@ -141,7 +141,7 @@ fn update_server_features(
 fn server_password_digest(password: Option<&str>) -> Option<String> {
     password
         .filter(|password| !password.is_empty())
-        .map(|password| format!("{:x}", Md5::digest(password.as_bytes())))
+        .map(|password| lower_hex(&Md5::digest(password.as_bytes())))
 }
 
 async fn establish_connection(

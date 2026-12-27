@@ -6,7 +6,6 @@ use super::properties::PlayerState;
 use async_trait::async_trait;
 use futures::StreamExt;
 use parking_lot::Mutex;
-use rand::Rng;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -608,8 +607,7 @@ fn parse_line(line: &str) -> (String, String) {
 }
 
 fn pick_vlc_port() -> u16 {
-    let mut rng = rand::thread_rng();
-    rng.gen_range(VLC_MIN_PORT..=VLC_MAX_PORT)
+    rand::random_range(VLC_MIN_PORT..=VLC_MAX_PORT)
 }
 
 async fn connect_with_retry(port: u16) -> anyhow::Result<TcpStream> {

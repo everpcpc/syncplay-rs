@@ -116,9 +116,9 @@ mod tests {
     #[test]
     fn malformed_native_root_and_load_error_do_not_discard_valid_roots() {
         let mut native = unreadable_store();
-        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let certified_key = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         native.certs.push(b"not a certificate".to_vec().into());
-        native.certs.push(cert.serialize_der().unwrap().into());
+        native.certs.push(certified_key.cert.into());
         let roots = build_root_cert_store(native, []).unwrap();
         assert_eq!(roots.len(), webpki_roots::TLS_SERVER_ROOTS.len() + 1);
     }
