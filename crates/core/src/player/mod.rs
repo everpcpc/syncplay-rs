@@ -16,6 +16,7 @@ pub mod mpv_backend;
 pub mod mpv_ipc;
 pub mod properties;
 pub mod subtitles;
+pub mod sync_worker;
 #[allow(dead_code)]
 pub mod vlc_rc;
 #[allow(dead_code)]

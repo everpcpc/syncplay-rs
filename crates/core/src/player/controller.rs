@@ -597,6 +597,7 @@ pub(crate) async fn stop_player_instance(
 
 async fn stop_player_locked(state: &Arc<AppState>) -> Result<(), String> {
     playback_runtime::player_disconnected(state).await;
+    state.player_sync.clear();
     let player = {
         let mut player_slot = state.player.lock();
         let player = player_slot.take();

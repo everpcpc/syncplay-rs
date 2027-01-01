@@ -19,6 +19,7 @@ use crate::network::tls::create_tls_connector;
 use crate::player::backend::PlayerBackend;
 use crate::player::controller::{ensure_player_connected_for_session, stop_player};
 use crate::player::properties::PlayerState;
+use crate::player::sync_worker::with_current_player_local_state;
 use crate::utils::{
     is_controlled_room, lower_hex, parse_controlled_room_input, same_filename,
     strip_control_password, version_meets_min,
@@ -984,7 +985,9 @@ async fn handle_server_message(message: ProtocolMessage, state: &Arc<AppState>) 
                 update_ignoring_on_the_fly(state, ignore);
             }
             let client_ignore_active = state.ignoring_on_the_fly.lock().client != 0;
+            let mut latency_calculation = None;
             if let Some(ping) = state_msg.ping.as_ref() {
+                latency_calculation = ping.latency_calculation;
                 if let (Some(client_latency), Some(server_rtt)) =
                     (ping.client_latency_calculation, ping.server_rtt)
                 {
@@ -997,30 +1000,28 @@ async fn handle_server_message(message: ProtocolMessage, state: &Arc<AppState>) 
                         )
                     };
                     message_age = forward_delay;
-                    if let Some(connection) = state.connection.lock().clone() {
-                        connection.set_client_rtt(rtt);
-                    }
                     state.emit_event("ping-updated", serde_json::json!({ "rttMs": rtt * 1000.0 }));
                 }
             }
-            let expects_playstate_response =
-                state_msg.playstate.is_some() || state_msg.ignoring_on_the_fly.is_some();
-            let pending_player_update = if !client_ignore_active {
-                state_msg
-                    .playstate
-                    .map(|playstate| apply_global_state(state, playstate, message_age))
-            } else {
-                None
-            };
-            if let Some(update) = pending_player_update {
-                apply_player_state_update(state, update).await;
-            }
-            // The transport already acknowledged the ping. Report the
-            // corrected playstate separately without a duplicate RTT sample.
-            if expects_playstate_response {
-                if let Err(e) = send_playstate_response(state) {
-                    tracing::warn!("Failed to send playstate response: {}", e);
+            // Apply the global state and register any needed player
+            // corrections synchronously so this handler never blocks the
+            // receive loop on player IPC.
+            if !client_ignore_active {
+                if let Some(playstate) = state_msg.playstate {
+                    let update = apply_global_state(state, playstate, message_age);
+                    apply_player_state_update(state, update);
                 }
+            }
+            // Match upstream `SyncClientProtocol.handleState`: every inbound
+            // State gets exactly one ordered State reply, carrying the ping
+            // exchange and the post-update local playstate together.
+            if let Err(e) = send_state_message(
+                state,
+                build_local_playstate(state),
+                latency_calculation,
+                false,
+            ) {
+                tracing::warn!("Failed to send state response: {}", e);
             }
             if state.reconnect_state.lock().running
                 && state
@@ -1106,33 +1107,20 @@ fn should_ignore_seek_after_rewind(state: &Arc<AppState>, position: f64) -> bool
         && position > IGNORE_SEEK_AFTER_REWIND_POSITION_THRESHOLD
 }
 
-fn with_current_player_local_state<R>(
-    state: &Arc<AppState>,
-    player: &Arc<dyn PlayerBackend>,
-    operation: impl FnOnce(&mut crate::client::local_state::LocalPlaybackState) -> R,
-) -> Option<R> {
-    let player_slot = state.player.lock();
-    if !player_slot
-        .as_ref()
-        .is_some_and(|current| Arc::ptr_eq(current, player))
-    {
-        return None;
-    }
-    let mut local_state = state.local_playback_state.lock();
-    Some(operation(&mut local_state))
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RemoteCorrectionStart {
     AlreadyActive,
     Started(u64),
 }
 
-async fn try_set_position(
+/// Register a remote seek synchronously in `LocalPlaybackState` and hand the
+/// player IPC command to the serialized sync worker, so the network receive
+/// loop never blocks on the player.
+fn queue_set_position(
     state: &Arc<AppState>,
     player: &Arc<dyn PlayerBackend>,
     position: f64,
-    context: &str,
+    context: &'static str,
 ) -> bool {
     if should_ignore_seek_after_rewind(state, position) {
         tracing::debug!("Ignored seek to {} after rewind ({})", position, context);
@@ -1151,41 +1139,28 @@ async fn try_set_position(
     }) else {
         return false;
     };
-    let RemoteCorrectionStart::Started(correction) = start else {
-        return true;
-    };
-    if let Err(e) = player.set_position(position).await {
-        with_current_player_local_state(state, player, |local_state| {
-            local_state.cancel_remote_position(correction);
-        });
-        tracing::warn!("Failed to set position ({}): {}", context, e);
-        return false;
-    }
-    let global = state.effective_global_state();
-    with_current_player_local_state(state, player, |local_state| {
-        let snapshot = player.get_state();
-        local_state.complete_remote_position(correction);
-        if let (Some(position), Some(paused)) = (snapshot.position, snapshot.paused) {
-            local_state.update_from_player(
+    match start {
+        RemoteCorrectionStart::AlreadyActive => true,
+        RemoteCorrectionStart::Started(correction) => {
+            state.player_sync.enqueue_position(
+                state,
+                player.clone(),
                 position,
-                paused,
-                snapshot.observed_position,
-                snapshot.observed_paused,
-                snapshot.position_observation_generation,
-                snapshot.paused_observation_generation,
-                global.position,
-                global.paused,
+                correction,
+                context,
             );
+            true
         }
-    })
-    .is_some()
+    }
 }
 
-async fn try_set_paused(
+/// Register a remote pause change synchronously in `LocalPlaybackState` and
+/// hand the player IPC command to the serialized sync worker.
+fn queue_set_paused(
     state: &Arc<AppState>,
     player: &Arc<dyn PlayerBackend>,
     paused: bool,
-    context: &str,
+    context: &'static str,
 ) -> bool {
     let Some(start) = with_current_player_local_state(state, player, |local_state| {
         let snapshot = player.get_state();
@@ -1199,34 +1174,15 @@ async fn try_set_paused(
     }) else {
         return false;
     };
-    let RemoteCorrectionStart::Started(correction) = start else {
-        return true;
-    };
-    if let Err(e) = player.set_paused(paused).await {
-        with_current_player_local_state(state, player, |local_state| {
-            local_state.cancel_remote_pause(correction);
-        });
-        tracing::warn!("Failed to set paused ({}): {}", context, e);
-        return false;
-    }
-    let global = state.effective_global_state();
-    with_current_player_local_state(state, player, |local_state| {
-        let snapshot = player.get_state();
-        local_state.complete_remote_pause(correction);
-        if let (Some(position), Some(paused)) = (snapshot.position, snapshot.paused) {
-            local_state.update_from_player(
-                position,
-                paused,
-                snapshot.observed_position,
-                snapshot.observed_paused,
-                snapshot.position_observation_generation,
-                snapshot.paused_observation_generation,
-                global.position,
-                global.paused,
-            );
+    match start {
+        RemoteCorrectionStart::AlreadyActive => true,
+        RemoteCorrectionStart::Started(correction) => {
+            state
+                .player_sync
+                .enqueue_paused(state, player.clone(), paused, correction, context);
+            true
         }
-    })
-    .is_some()
+    }
 }
 
 struct PendingGlobalStateUpdate {
@@ -1272,12 +1228,14 @@ fn apply_global_state(
     }
 }
 
+#[cfg(test)]
 async fn handle_state_update(state: &Arc<AppState>, playstate: PlayState, message_age: f64) {
     let update = apply_global_state(state, playstate, message_age);
-    apply_player_state_update(state, update).await;
+    apply_player_state_update(state, update);
+    state.player_sync.flush().await;
 }
 
-async fn apply_player_state_update(state: &Arc<AppState>, update: PendingGlobalStateUpdate) {
+fn apply_player_state_update(state: &Arc<AppState>, update: PendingGlobalStateUpdate) {
     let PendingGlobalStateUpdate {
         playstate,
         adjusted_global_position,
@@ -1287,19 +1245,14 @@ async fn apply_player_state_update(state: &Arc<AppState>, update: PendingGlobalS
     let player = state.player.lock().clone();
     let Some(player) = player else { return };
     let player_kind = player.kind();
-    let mut player_state: PlayerState = player.get_state();
+    let player_state: PlayerState = player.get_state();
     let (local_position, local_paused) = match (player_state.position, player_state.paused) {
         (Some(pos), Some(paused)) => (pos, paused),
         _ => {
-            if let Err(e) = player.poll_state().await {
-                tracing::warn!("Failed to refresh player state: {}", e);
-                return;
-            }
-            player_state = player.get_state();
-            match (player_state.position, player_state.paused) {
-                (Some(pos), Some(paused)) => (pos, paused),
-                _ => return,
-            }
+            // Never block the receive loop waiting for the player's first
+            // snapshot; refresh it on the worker and sync on a later State.
+            state.player_sync.enqueue_poll(state, player.clone());
+            return;
         }
     };
 
@@ -1323,11 +1276,11 @@ async fn apply_player_state_update(state: &Arc<AppState>, update: PendingGlobalS
     let mut pause_applied = false;
 
     if !had_last_global && state.client_state.get_file().is_some() {
-        if try_set_position(state, &player, adjusted_global_position, "init").await {
+        if queue_set_position(state, &player, adjusted_global_position, "init") {
             made_change_on_player = true;
             position_applied = true;
         }
-        if try_set_paused(state, &player, playstate.paused, "init").await {
+        if queue_set_paused(state, &player, playstate.paused, "init") {
             made_change_on_player = true;
             pause_applied = true;
         }
@@ -1343,7 +1296,7 @@ async fn apply_player_state_update(state: &Arc<AppState>, update: PendingGlobalS
         } else {
             *state.last_seek_from_position.lock() = None;
             if position_applied
-                || try_set_position(state, &player, adjusted_global_position, "seek").await
+                || queue_set_position(state, &player, adjusted_global_position, "seek")
             {
                 made_change_on_player = true;
             } else {
@@ -1373,7 +1326,7 @@ async fn apply_player_state_update(state: &Arc<AppState>, update: PendingGlobalS
         && config.user.rewind_on_desync
         && actor_name != current_username
     {
-        if try_set_position(state, &player, adjusted_global_position, "rewind").await {
+        if queue_set_position(state, &player, adjusted_global_position, "rewind") {
             made_change_on_player = true;
         }
         let message = format!("Rewinded due to time difference with {}", actor_name);
@@ -1414,7 +1367,7 @@ async fn apply_player_state_update(state: &Arc<AppState>, update: PendingGlobalS
 
         if let Some(position) = fastforward_target {
             if actor_name != current_username {
-                if try_set_position(state, &player, position, "fastforward").await {
+                if queue_set_position(state, &player, position, "fastforward") {
                     made_change_on_player = true;
                 }
                 let message = format!("Fast-forwarded due to time difference with {}", actor_name);
@@ -1437,22 +1390,18 @@ async fn apply_player_state_update(state: &Arc<AppState>, update: PendingGlobalS
         if diff > config.user.slowdown_threshold && !slowdown_active && !position_correction_pending
         {
             if actor_name != current_username {
-                if let Err(e) = player.set_speed(config.user.slowdown_rate).await {
-                    tracing::warn!("Failed to set slowdown: {}", e);
-                } else {
-                    made_change_on_player = true;
-                }
+                state
+                    .player_sync
+                    .enqueue_speed(state, player.clone(), config.user.slowdown_rate);
+                made_change_on_player = true;
                 state.sync_engine.lock().set_slowdown_active(true);
                 let message = format!("Slowing down due to time difference with {}", actor_name);
                 emit_system_message(state, &message);
                 maybe_show_osd(state, &config, &message, config.user.show_slowdown_osd);
             }
         } else if slowdown_active && diff < config.user.slowdown_reset_threshold {
-            if let Err(e) = player.set_speed(1.0).await {
-                tracing::warn!("Failed to reset speed: {}", e);
-            } else {
-                made_change_on_player = true;
-            }
+            state.player_sync.enqueue_speed(state, player.clone(), 1.0);
+            made_change_on_player = true;
             state.sync_engine.lock().set_slowdown_active(false);
             let message = "Reverting speed back to normal".to_string();
             emit_system_message(state, &message);
@@ -1465,11 +1414,11 @@ async fn apply_player_state_update(state: &Arc<AppState>, update: PendingGlobalS
             if actor_name != current_username
                 && !do_seek
                 && !position_correction_pending
-                && try_set_position(state, &player, adjusted_global_position, "pause-sync").await
+                && queue_set_position(state, &player, adjusted_global_position, "pause-sync")
             {
                 made_change_on_player = true;
             }
-            if pause_applied || try_set_paused(state, &player, true, "sync").await {
+            if pause_applied || queue_set_paused(state, &player, true, "sync") {
                 made_change_on_player = true;
             }
             if global_pause_changed {
@@ -1482,7 +1431,7 @@ async fn apply_player_state_update(state: &Arc<AppState>, update: PendingGlobalS
                 maybe_show_osd(state, &config, &message, config.user.show_same_room_osd);
             }
         } else {
-            if pause_applied || try_set_paused(state, &player, false, "sync").await {
+            if pause_applied || queue_set_paused(state, &player, false, "sync") {
                 made_change_on_player = true;
             }
             if global_pause_changed {
@@ -1494,32 +1443,11 @@ async fn apply_player_state_update(state: &Arc<AppState>, update: PendingGlobalS
     }
 
     if made_change_on_player {
-        if let Err(e) = player.poll_state().await {
-            tracing::warn!("Failed to refresh player state after update: {}", e);
-        }
-        let refreshed_state = player.get_state();
-        let global = state.effective_global_state();
-        with_current_player_local_state(state, &player, |local_state| {
-            if let (Some(position), Some(paused)) =
-                (refreshed_state.position, refreshed_state.paused)
-            {
-                local_state.update_from_player(
-                    position,
-                    paused,
-                    refreshed_state.observed_position,
-                    refreshed_state.observed_paused,
-                    refreshed_state.position_observation_generation,
-                    refreshed_state.paused_observation_generation,
-                    global.position,
-                    global.paused,
-                );
-            }
-        });
+        state.player_sync.enqueue_poll(state, player.clone());
     }
 
     // Report the viewer's own offset from the room-global position so the UI
-    // can show an "in sync / behind / ahead" indicator. Read the freshest
-    // player state so corrections applied above are reflected immediately.
+    // can show an "in sync / behind / ahead" indicator.
     let final_local_position = player.get_state().position;
     if let Some(final_local_position) = final_local_position {
         state.emit_event(
@@ -1549,8 +1477,11 @@ fn build_local_playstate(state: &Arc<AppState>) -> Option<PlayState> {
     }
     let global = state.effective_global_state();
     let local_state = state.local_playback_state.lock();
-    let (local_position, local_paused) =
-        local_state.protocol_state(global.position, global.paused)?;
+    // Match upstream `getLocalState`: before the first player update arrives,
+    // report the global playstate so the server's watcher clock stays aligned.
+    let (local_position, local_paused) = local_state
+        .protocol_state(global.position, global.paused)
+        .unwrap_or((global.position, global.paused));
     let config = state.config.lock().clone();
     let position = if config.user.dont_slow_down_with_me {
         global.position
@@ -1634,10 +1565,6 @@ pub(crate) fn send_state_message(
         server_rtt: None,
     };
     send_protocol_state(state, playstate, Some(ping), state_change)
-}
-
-fn send_playstate_response(state: &Arc<AppState>) -> Result<(), String> {
-    send_protocol_state(state, build_local_playstate(state), None, false)
 }
 
 pub(crate) fn emit_system_message(state: &Arc<AppState>, message: &str) {
@@ -1739,7 +1666,10 @@ fn update_room_warnings(state: &Arc<AppState>, osd_only: bool) {
         emit_system_message(state, "You are currently by yourself in the room");
     }
 
-    let was_not_ready = last.not_ready.is_some();
+    // Match upstream `checkWarnings`, which only runs on room-state changes:
+    // steady-state State messages must not re-emit the warning OSD, or every
+    // State would enqueue another `show_text` into the player's IPC queue.
+    let warnings_changed = warnings != *last;
 
     update_warning_timer_state(&mut timers.alone, warnings.alone);
     update_warning_timer_state(
@@ -1763,10 +1693,11 @@ fn update_room_warnings(state: &Arc<AppState>, osd_only: bool) {
             if tick_warning_timer(&mut timers.not_ready) {
                 show_room_warning_osd(state, &config, &warnings);
             }
-        } else if warnings.alone
-            || warnings.file_differences.is_some()
-            || warnings.not_ready.is_some()
-            || (was_not_ready && warnings.not_ready.is_none())
+        } else if warnings_changed
+            && (warnings.alone
+                || warnings.file_differences.is_some()
+                || warnings.not_ready.is_some()
+                || last.not_ready.is_some())
         {
             show_room_warning_osd(state, &config, &warnings);
         }
@@ -2112,6 +2043,7 @@ pub(crate) async fn reset_transient_connection_state(state: &Arc<AppState>) {
     state.client_state.clear_users();
     state.client_state.clear_server_version();
     state.local_playback_state.lock().clear_remote_corrections();
+    state.player_sync.clear();
     playback_runtime::reconnect(state).await;
     *state.server_features.lock() = ServerFeatures::default();
     *state.ignoring_on_the_fly.lock() = crate::app_state::IgnoringOnTheFlyState::default();
@@ -3768,7 +3700,8 @@ mod lifecycle_tests {
         let backend: Arc<dyn PlayerBackend> = player.clone();
         *state.player.lock() = Some(backend.clone());
 
-        assert!(try_set_position(&state, &backend, 80.0, "test").await);
+        assert!(queue_set_position(&state, &backend, 80.0, "test"));
+        state.player_sync.flush().await;
         assert_eq!(
             player
                 .commands()
@@ -3923,6 +3856,98 @@ mod lifecycle_tests {
                 .count(),
             1
         );
+    }
+
+    /// Room-warning OSD must follow upstream `checkWarnings`: shown when the
+    /// room state changes, not re-emitted on every steady-state `State`.
+    #[tokio::test]
+    async fn steady_state_updates_do_not_repeat_room_warning_osd() {
+        let state = AppState::new();
+        state.client_state.set_username("alice".to_string());
+        state.client_state.set_room("room".to_string());
+        state.client_state.set_server_version("1.7.5".to_string());
+        state.client_state.set_file(Some("movie.mkv".to_string()));
+        state.client_state.set_ready(true);
+        state
+            .client_state
+            .set_global_state(10.0, false, Some("bob".to_string()));
+        *state.last_global_update.lock() = Some(std::time::Instant::now());
+        {
+            let mut config = state.config.lock();
+            config.user.show_osd = true;
+            config.user.show_osd_warnings = true;
+        }
+
+        let bob = crate::client::state::User {
+            username: "bob".to_string(),
+            room: "room".to_string(),
+            file: Some("movie.mkv".to_string()),
+            file_size: None,
+            file_duration: Some(600.0),
+            is_ready: Some(false),
+            is_controller: false,
+            features: None,
+        };
+        state.client_state.add_user(bob.clone());
+
+        let player = Arc::new(FakePlayerBackend::new(PlayerKind::Mpv));
+        player.set_fake_state(PlayerState {
+            position: Some(10.0),
+            paused: Some(false),
+            duration: Some(600.0),
+            ..PlayerState::default()
+        });
+        let snapshot = player.get_state();
+        state.local_playback_state.lock().update_from_player(
+            10.0,
+            false,
+            snapshot.observed_position,
+            snapshot.observed_paused,
+            snapshot.position_observation_generation,
+            snapshot.paused_observation_generation,
+            10.0,
+            false,
+        );
+        *state.player.lock() = Some(player.clone());
+
+        let osd_count = |player: &FakePlayerBackend| {
+            player
+                .commands()
+                .iter()
+                .filter(|command| matches!(command, FakePlayerCommand::ShowOsd(_, _)))
+                .count()
+        };
+
+        // The room-state change (e.g. List showing bob not ready) shows the OSD once.
+        update_room_warnings(&state, false);
+        assert_eq!(osd_count(&player), 1);
+
+        // Steady-state State updates with an unchanged room must not repeat it.
+        for _ in 0..5 {
+            handle_state_update(
+                &state,
+                PlayState {
+                    position: 10.0,
+                    paused: false,
+                    do_seek: None,
+                    set_by: Some("bob".to_string()),
+                },
+                0.0,
+            )
+            .await;
+        }
+        assert_eq!(
+            osd_count(&player),
+            1,
+            "steady-state State updates must not re-emit the room-warning OSD"
+        );
+
+        // A real room-state change (bob becomes ready) shows the OSD again.
+        let mut ready_bob = bob;
+        ready_bob.is_ready = Some(true);
+        state.client_state.add_user(ready_bob);
+        update_room_warnings(&state, false);
+        assert_eq!(osd_count(&player), 2);
     }
 
     #[test]
@@ -4101,8 +4126,12 @@ mod lifecycle_tests {
         server.close();
     }
 
+    /// A slow player must not delay or split the State reply: each inbound
+    /// State gets exactly one immediate reply that already reflects the new
+    /// global pause state and echoes `ignoringOnTheFly.server` once, matching
+    /// upstream `SyncClientProtocol.handleState`.
     #[tokio::test]
-    async fn playstate_response_follows_slow_player_correction_without_duplicate_ping() {
+    async fn slow_player_correction_sends_exactly_one_ordered_state_reply() {
         let state = AppState::new();
         state.client_state.set_username("alice".to_string());
         state
@@ -4153,6 +4182,7 @@ mod lifecycle_tests {
             session_generation,
             receiver,
         );
+        let sent_at = std::time::Instant::now();
         server
             .send(ProtocolMessage::State {
                 State: StateMessage {
@@ -4168,53 +4198,62 @@ mod lifecycle_tests {
                         client_rtt: None,
                         server_rtt: None,
                     }),
-                    ignoring_on_the_fly: None,
+                    ignoring_on_the_fly: Some(IgnoringInfo {
+                        server: Some(3),
+                        client: None,
+                    }),
                 },
             })
             .unwrap();
 
-        let heartbeat = timeout(Duration::from_secs(2), server.next_received())
-            .await
-            .expect("transport heartbeat must not wait for the player poll")
-            .unwrap();
-        let ProtocolMessage::State {
-            State: heartbeat_state,
-        } = heartbeat
-        else {
-            panic!("expected transport heartbeat, got {heartbeat:?}");
+        let reply = timeout(Duration::from_millis(250), async {
+            loop {
+                match server.next_received().await {
+                    Some(message @ ProtocolMessage::State { .. }) => break message,
+                    Some(_) => continue,
+                    None => panic!("server closed before the State reply"),
+                }
+            }
+        })
+        .await
+        .expect("State reply must not wait for the slow player");
+        assert!(sent_at.elapsed() < Duration::from_millis(500));
+        let ProtocolMessage::State { State } = reply else {
+            panic!("expected State reply, got {reply:?}");
         };
-        let heartbeat_playstate = heartbeat_state
-            .playstate
-            .expect("heartbeat must echo the authoritative playstate");
-        assert_eq!(heartbeat_playstate.position, 0.0);
-        assert!(!heartbeat_playstate.paused);
-        assert_eq!(heartbeat_playstate.do_seek, None);
         assert!(matches!(
-            heartbeat_state.ping,
+            State.ping,
             Some(PingInfo {
                 latency_calculation: Some(0.25),
                 ..
             })
         ));
+        let playstate = State.playstate.expect("missing playstate");
+        assert!(
+            !playstate.paused,
+            "reply must reflect the newly applied global unpause, not the stale local pause"
+        );
+        assert_eq!(playstate.do_seek, None);
+        assert_eq!(
+            State.ignoring_on_the_fly.and_then(|info| info.server),
+            Some(3)
+        );
 
-        let response = timeout(Duration::from_secs(2), async {
-            loop {
-                match server.next_received().await {
-                    Some(message @ ProtocolMessage::State { .. }) => break message,
-                    Some(_) => continue,
-                    None => panic!("server closed before the corrected playstate response"),
+        // Wait past the slow player poll: no second State reply may follow.
+        assert!(
+            timeout(Duration::from_millis(700), async {
+                loop {
+                    match server.next_received().await {
+                        Some(ProtocolMessage::State { .. }) => break,
+                        Some(_) => continue,
+                        None => break,
+                    }
                 }
-            }
-        })
-        .await
-        .expect("corrected playstate response must follow the player poll");
-        let ProtocolMessage::State { State } = response else {
-            panic!("expected playstate response, got {response:?}");
-        };
-        assert!(State.ping.is_none());
-        let playstate = State.playstate.expect("missing corrected playstate");
-        assert!((0.0..2.0).contains(&playstate.position));
-        assert!(!playstate.paused);
+            })
+            .await
+            .is_err(),
+            "each inbound State must produce exactly one outbound State"
+        );
 
         take_current_connection_session(&state, &connection)
             .unwrap()
@@ -4932,20 +4971,6 @@ mod lifecycle_tests {
             .any(|command| matches!(command, FakePlayerCommand::ShowChatMessage(_, _))));
     }
 
-    async fn expect_playstate_only_response(server: &mut FakeSyncplayServer) -> StateMessage {
-        timeout(Duration::from_secs(2), async {
-            loop {
-                if let Some(ProtocolMessage::State { State }) = server.next_received().await {
-                    if State.ping.is_none() {
-                        break State;
-                    }
-                }
-            }
-        })
-        .await
-        .expect("missing playstate-only response")
-    }
-
     /// The upstream server's `handleHello` adds the watcher to the room (which
     /// sends the room playlist and index) before replying with Hello.
     fn send_upstream_join_sequence(server: &FakeSyncplayServer, files: &[&str]) {
@@ -5084,7 +5109,7 @@ mod lifecycle_tests {
             })
             .unwrap();
 
-        let acknowledgement = timeout(Duration::from_secs(2), async {
+        timeout(Duration::from_secs(2), async {
             loop {
                 if let Some(ProtocolMessage::State { State }) = server.next_received().await {
                     if State.ping.is_some() {
@@ -5094,9 +5119,7 @@ mod lifecycle_tests {
             }
         })
         .await
-        .unwrap();
-        expect_playstate_only_response(server).await;
-        acknowledgement
+        .unwrap()
     }
 
     async fn connect_fake_server_and_player(
@@ -5982,7 +6005,7 @@ mod lifecycle_tests {
     }
 
     #[tokio::test]
-    async fn state_ping_acknowledgements_include_client_timing() {
+    async fn state_replies_include_client_timing_without_duplicates() {
         let state = AppState::new();
         let factory = Arc::new(FakePlayerFactory::default());
         *state.fake_player_factory.lock() = Some(factory.clone());
@@ -6073,7 +6096,21 @@ mod lifecycle_tests {
         assert_eq!(first_ping.latency_calculation, Some(100.0));
         assert!(first_ping.client_latency_calculation.is_some());
         assert!(first_ping.client_rtt.is_some());
-        expect_playstate_only_response(&mut server).await;
+        assert!(first_state.playstate.is_some());
+        assert!(
+            timeout(Duration::from_millis(150), async {
+                loop {
+                    match server.next_received().await {
+                        Some(ProtocolMessage::State { .. }) => break,
+                        Some(_) => continue,
+                        None => break,
+                    }
+                }
+            })
+            .await
+            .is_err(),
+            "inbound State must not produce a second outbound State"
+        );
 
         server
             .send(ProtocolMessage::State {
@@ -6109,7 +6146,21 @@ mod lifecycle_tests {
         assert_eq!(second_ping.latency_calculation, Some(101.0));
         assert!(second_ping.client_latency_calculation.is_some());
         assert!(second_ping.client_rtt.is_some());
-        expect_playstate_only_response(&mut server).await;
+        assert!(second_state.playstate.is_some());
+        assert!(
+            timeout(Duration::from_millis(150), async {
+                loop {
+                    match server.next_received().await {
+                        Some(ProtocolMessage::State { .. }) => break,
+                        Some(_) => continue,
+                        None => break,
+                    }
+                }
+            })
+            .await
+            .is_err(),
+            "inbound State must not produce a second outbound State"
+        );
 
         let player = factory.players().first().cloned().unwrap();
         state.server_features.lock().readiness = false;
