@@ -1,6 +1,6 @@
 //! Protocol constants mirrored from upstream `syncplay/constants.py`.
 
-pub const SERVER_VERSION: &str = "1.7.7";
+pub const SERVER_VERSION: &str = "1.7.6";
 pub const DEFAULT_PORT: u16 = 8999;
 
 pub const PROTOCOL_TIMEOUT_SECS: f64 = 12.5;

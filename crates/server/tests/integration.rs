@@ -82,7 +82,7 @@ async fn hello_list_set_state_and_chat_roundtrip() {
         unreachable!()
     };
     assert_eq!(Hello.username, "alice");
-    assert_eq!(Hello.realversion, "1.7.7");
+    assert_eq!(Hello.realversion, "1.7.6");
     assert_eq!(Hello.room.unwrap().name, "room");
 
     // First periodic State arrives within ~1s.

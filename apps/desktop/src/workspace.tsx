@@ -346,53 +346,56 @@ function Queue() {
     </View>
   );
 }
-export function Workspace() {
-  const width = signal(user().side_column_width ?? 364),
-    height = signal(user().side_panel_primary_size ?? 190);
-  const enter = entrance();
+/// Now-playing summary and ready toggle, rendered inside the app's single top
+/// toolbar when connected on the main screen.
+export function NowPlaying() {
   const progress = () =>
     player().duration ? Math.max(0, Math.min(1, (player().position ?? 0) / player().duration!)) : 0;
   return (
-    <View class="flex-1 gap-4">
-      <View
-        class="flex-row items-center gap-3 rounded-2xl bg-background border border-border px-4 py-2.5"
-        style={enter}
+    <View class="flex-1 flex-row items-center gap-3 pr-2">
+      <Icon
+        name={!player().filename ? "clapperboard" : player().paused ? "pause" : "play"}
+        color={token("primary")}
+        size={18}
+      />
+      <Text
+        style={{ numberOfLines: 1, textOverflow: "ellipsis-middle", maxWidth: 240, flexShrink: 1 }}
+        class="text-foreground text-sm font-semibold"
       >
-        <Icon
-          name={!player().filename ? "clapperboard" : player().paused ? "pause" : "play"}
-          color={token("primary")}
-          size={18}
-        />
-        <Text
-          style={{ numberOfLines: 1, textOverflow: "ellipsis-middle", maxWidth: 260 }}
-          class="text-foreground text-sm font-semibold"
-        >
-          {player().filename || t("root.no_file")}
-        </Text>
-        <Text class={muted + " text-xs"}>{duration(player().position)}</Text>
-        <View class="flex-1 bg-muted h-1 rounded-full overflow-hidden">
-          <View
-            class="bg-primary h-1 rounded-full"
-            style={{
-              transform: [{ scaleX: progress() }],
-              transformOrigin: "left center",
-              transitionProperty: "transform",
-              transitionDuration: reduceMotion() ? 0 : 240,
-              transitionTimingFunction: "linear",
-            }}
-          />
-        </View>
-        <Text class={muted + " text-xs"}>{duration(player().duration)}</Text>
-        <Text class={muted + " text-xs"}>{(player().speed ?? 1).toFixed(2)}×</Text>
-        <Action
-          small
-          id="ready"
-          primary={!!self()?.isReady}
-          icon={self()?.isReady ? "check-check" : "check"}
-          label={t(self()?.isReady ? "users.ready" : "users.not_ready")}
-          click={() => run({ op: "ready", ready: !self()?.isReady })}
+        {player().filename || t("root.no_file")}
+      </Text>
+      <Text class={muted + " text-xs"}>{duration(player().position)}</Text>
+      <View class="flex-1 bg-muted h-1 rounded-full overflow-hidden">
+        <View
+          class="bg-primary h-1 rounded-full"
+          style={{
+            transform: [{ scaleX: progress() }],
+            transformOrigin: "left center",
+            transitionProperty: "transform",
+            transitionDuration: reduceMotion() ? 0 : 240,
+            transitionTimingFunction: "linear",
+          }}
         />
       </View>
+      <Text class={muted + " text-xs"}>{duration(player().duration)}</Text>
+      <Text class={muted + " text-xs"}>{(player().speed ?? 1).toFixed(2)}×</Text>
+      <Action
+        small
+        id="ready"
+        primary={!!self()?.isReady}
+        icon={self()?.isReady ? "check-check" : "check"}
+        label={t(self()?.isReady ? "users.ready" : "users.not_ready")}
+        click={() => run({ op: "ready", ready: !self()?.isReady })}
+      />
+    </View>
+  );
+}
+
+export function Workspace() {
+  const width = signal(user().side_column_width ?? 364),
+    height = signal(user().side_panel_primary_size ?? 190);
+  return (
+    <View class="flex-1">
       <ResizablePanelGroup
         class="flex-1"
         axis="horizontal"

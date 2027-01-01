@@ -21,7 +21,7 @@ import {
 import { Action, muted, Icon, motion } from "./src/ui";
 import { Setup, Settings } from "./src/settings";
 import { Rooms, Join } from "./src/rooms";
-import { Workspace } from "./src/workspace";
+import { NowPlaying, Workspace } from "./src/workspace";
 import { Updates, hasUpdate, startUpdateCheck } from "./src/updates";
 
 function Main() {
@@ -41,9 +41,15 @@ function Main() {
   };
   return (
     <View class={"flex-1 bg-muted" + motion()}>
-      <View class="flex-row items-center justify-end px-4 py-1.5 gap-1.5 bg-background border-b border-border">
-        {page() !== "main" && page() !== "setup" && (
-          <Action small id="back" icon="arrow-left" hint={t("common.back")} click={back} />
+      <View class="flex-row items-center px-4 py-1.5 gap-1.5 bg-background border-b border-border">
+        {online() && page() === "main" ? (
+          <NowPlaying />
+        ) : (
+          <View class="flex-1 flex-row items-center">
+            {page() !== "main" && page() !== "setup" && (
+              <Action small id="back" icon="arrow-left" hint={t("common.back")} click={back} />
+            )}
+          </View>
         )}
         {online() && page() === "main" && (
           <Action
