@@ -1,7 +1,5 @@
-import panorama from "../assets/panorama.jpg";
 import {
   createMotion,
-  Image,
   token,
   reduceMotion,
   Text,
@@ -348,61 +346,56 @@ function Queue() {
     </View>
   );
 }
-export function Workspace() {
-  const width = signal(user().side_column_width ?? 364),
-    height = signal(user().side_panel_primary_size ?? 190);
-  const enter = entrance();
+/// Now-playing summary and ready toggle, rendered inside the app's single top
+/// toolbar when connected on the main screen.
+export function NowPlaying() {
   const progress = () =>
     player().duration ? Math.max(0, Math.min(1, (player().position ?? 0) / player().duration!)) : 0;
   return (
-    <View class="flex-1 gap-4">
-      <View
-        class="flex-row items-center gap-4 rounded-2xl overflow-hidden px-6 py-4"
-        style={{ ...enter, backgroundColor: "#171537" }}
+    <View class="flex-1 flex-row items-center gap-3 pr-2">
+      <Icon
+        name={!player().filename ? "clapperboard" : player().paused ? "pause" : "play"}
+        color={token("primary")}
+        size={18}
+      />
+      <Text
+        style={{ numberOfLines: 1, textOverflow: "ellipsis-middle", maxWidth: 240, flexShrink: 1 }}
+        class="text-foreground text-sm font-semibold"
       >
-        <Image src={panorama} class="absolute inset-0 w-full h-full" style={{ objectFit: "cover" }} />
-        <View class="bg-white/15 rounded-2xl w-12 h-12 items-center justify-center">
-          <Icon
-            name={!player().filename ? "clapperboard" : player().paused ? "pause" : "play"}
-            color="#ffffff"
-            size={24}
-          />
-        </View>
-        <View class="gap-2 flex-1 items-start">
-          <View class="gap-2" style={{ width: "74%", maxWidth: 510 }}>
-            <Text
-              style={{ numberOfLines: 1, textOverflow: "ellipsis-middle" }}
-              class="text-white text-xl font-semibold"
-            >
-              {player().filename || t("root.no_file")}
-            </Text>
-            <View class="flex-row items-center gap-3">
-              <Text class="text-white text-xs">{duration(player().position)}</Text>
-              <View class="flex-1 bg-white/25 h-1 rounded-full overflow-hidden">
-                <View
-                  class="bg-white h-1 rounded-full"
-                  style={{
-                    transform: [{ scaleX: progress() }],
-                    transformOrigin: "left center",
-                    transitionProperty: "transform",
-                    transitionDuration: reduceMotion() ? 0 : 240,
-                    transitionTimingFunction: "linear",
-                  }}
-                />
-              </View>
-              <Text class="text-white text-xs">{duration(player().duration)}</Text>
-              <Text class="text-white text-xs">{(player().speed ?? 1).toFixed(2)}×</Text>
-            </View>
-          </View>
-        </View>
-        <Action
-          id="ready"
-          primary={!!self()?.isReady}
-          icon={self()?.isReady ? "check-check" : "check"}
-          label={t(self()?.isReady ? "users.ready" : "users.not_ready")}
-          click={() => run({ op: "ready", ready: !self()?.isReady })}
+        {player().filename || t("root.no_file")}
+      </Text>
+      <Text class={muted + " text-xs"}>{duration(player().position)}</Text>
+      <View class="flex-1 bg-muted h-1 rounded-full overflow-hidden">
+        <View
+          class="bg-primary h-1 rounded-full"
+          style={{
+            transform: [{ scaleX: progress() }],
+            transformOrigin: "left center",
+            transitionProperty: "transform",
+            transitionDuration: reduceMotion() ? 0 : 240,
+            transitionTimingFunction: "linear",
+          }}
         />
       </View>
+      <Text class={muted + " text-xs"}>{duration(player().duration)}</Text>
+      <Text class={muted + " text-xs"}>{(player().speed ?? 1).toFixed(2)}×</Text>
+      <Action
+        small
+        id="ready"
+        primary={!!self()?.isReady}
+        icon={self()?.isReady ? "check-check" : "check"}
+        label={t(self()?.isReady ? "users.ready" : "users.not_ready")}
+        click={() => run({ op: "ready", ready: !self()?.isReady })}
+      />
+    </View>
+  );
+}
+
+export function Workspace() {
+  const width = signal(user().side_column_width ?? 364),
+    height = signal(user().side_panel_primary_size ?? 190);
+  return (
+    <View class="flex-1">
       <ResizablePanelGroup
         class="flex-1"
         axis="horizontal"

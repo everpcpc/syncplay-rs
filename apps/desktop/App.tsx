@@ -1,4 +1,4 @@
-import { mount, Text, View } from "nsh";
+import { mount, Text, token, View } from "nsh";
 import { Window } from "nsh/desktop";
 import {
   start,
@@ -13,50 +13,61 @@ import {
   connection,
   run,
   patch,
-  offset,
-  rtt,
+  displayRtt,
+  syncDrift,
   tls,
   refreshing,
 } from "./src/session";
-import { Action, Brand, muted, Icon, motion } from "./src/ui";
+import { Action, muted, Icon, motion } from "./src/ui";
 import { Setup, Settings } from "./src/settings";
 import { Rooms, Join } from "./src/rooms";
-import { Workspace } from "./src/workspace";
-import { Updates } from "./src/updates";
+import { NowPlaying, Workspace } from "./src/workspace";
+import { Updates, hasUpdate, startUpdateCheck } from "./src/updates";
 
 function Main() {
   start();
+  startUpdateCheck();
   const online = () => connection().connected;
   const back = () => {
     void flush();
     page.set("main");
   };
-  const drift = () =>
-    Math.abs(offset() ?? 0) < 0.05
+  const drift = () => {
+    const d = syncDrift();
+    if (!d) return "";
+    return d.inSync
       ? t("root.in_sync")
-      : t(offset()! > 0 ? "root.ahead" : "root.behind", { n: Math.abs(offset()!).toFixed(2) });
+      : t(d.seconds > 0 ? "root.ahead" : "root.behind", { n: Math.abs(d.seconds).toFixed(1) });
+  };
   return (
     <View class={"flex-1 bg-muted" + motion()}>
-      <View class="flex-row items-center px-6 py-2 gap-2 bg-background border-b border-border">
-        <Brand />
-        <View class="flex-1" />
-        {page() !== "main" && page() !== "setup" && (
-          <Action id="back" icon="arrow-left" hint={t("common.back")} click={back} />
+      <View class="flex-row items-center px-4 py-1.5 gap-1.5 bg-background border-b border-border">
+        {online() && page() === "main" ? (
+          <NowPlaying />
+        ) : (
+          <View class="flex-1 flex-row items-center">
+            {page() !== "main" && page() !== "setup" && (
+              <Action small id="back" icon="arrow-left" hint={t("common.back")} click={back} />
+            )}
+          </View>
         )}
         {online() && page() === "main" && (
           <Action
+            small
             icon={user().show_playlist ? "panel-right-close" : "panel-right-open"}
             hint={t(user().show_playlist ? "root.hide_playlist" : "root.show_playlist")}
             click={() => patch("show_playlist", !user().show_playlist)}
           />
         )}
         <Action
+          small
           id="theme"
           icon={user().theme === "dark" ? "sun" : "moon"}
           hint={t(user().theme === "dark" ? "root.theme_light" : "root.theme_dark")}
           click={() => patch("theme", user().theme === "dark" ? "light" : "dark")}
         />
         <Action
+          small
           id="settings"
           icon="settings-2"
           hint={t("settings.title")}
@@ -65,6 +76,7 @@ function Main() {
         />
         {online() && (
           <Action
+            small
             id="disconnect"
             danger
             icon="log-out"
@@ -96,28 +108,37 @@ function Main() {
           <Workspace />
         )}
       </View>
-      <View class="flex-row items-center gap-3 px-6 py-1.5 bg-background border-t border-border">
+      <View class="flex-row items-center gap-3 px-4 py-1.5 bg-background border-t border-border">
         <View class={"rounded-full h-2 w-2 " + (online() ? "bg-success" : "bg-slate-400")} />
         <Text class={muted} style={{ numberOfLines: 1 }}>
           {online() ? connection().server : t("common.not_connected")}
         </Text>
         {online() && (
-          <View class="flex-row gap-1.5 items-center">
-            <Icon name={tls() === "enabled" ? "shield-check" : "shield-off"} size={15} />
-            <Text class={muted}>TLS {tls()}</Text>
+          <Icon
+            name={tls() === "enabled" ? "shield-check" : "shield-off"}
+            size={15}
+            color={tls() === "enabled" ? token("success") : undefined}
+          />
+        )}
+        {online() && (
+          <View class="flex-row items-center gap-1" style={{ width: 68 }}>
+            <Icon name="signal" size={15} />
+            <Text class={muted} style={{ numberOfLines: 1 }}>
+              {displayRtt() == null ? "–" : displayRtt() + " ms"}
+            </Text>
+          </View>
+        )}
+        {online() && (
+          <View style={{ width: 92 }}>
+            <Text class={muted} style={{ numberOfLines: 1 }}>
+              {drift()}
+            </Text>
           </View>
         )}
         <View class="flex-1" />
         {refreshing() && <Text class={muted}>{t("root.indexing")}</Text>}
-        {online() && rtt() != null && (
-          <View class="flex-row items-center gap-1">
-            <Icon name="signal" size={15} />
-            <Text class={muted}>{Math.round(rtt()!)} ms</Text>
-          </View>
-        )}
-        {online() && offset() != null && <Text class={muted}>{drift()}</Text>}
         <Text class={muted}>v{boot.version}</Text>
-        <Updates />
+        {hasUpdate() && <Updates />}
       </View>
     </View>
   );

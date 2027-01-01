@@ -50,6 +50,10 @@ const SHARED_PLAYLIST_MIN_VERSION: &str = "1.4.0";
 const CHAT_MIN_VERSION: &str = "1.5.0";
 const FEATURE_LIST_MIN_VERSION: &str = "1.5.0";
 const SET_OTHERS_READINESS_MIN_VERSION: &str = "1.7.2";
+/// Protocol compatibility version reported in Hello. Tracks the latest
+/// upstream stable release so servers at `RECENT_CLIENT_THRESHOLD` do not
+/// warn that this client is outdated.
+const CLIENT_REALVERSION: &str = "1.7.6";
 const FALLBACK_MAX_CHAT_MESSAGE_LENGTH: usize = 50;
 const FALLBACK_MAX_USERNAME_LENGTH: usize = 16;
 const FALLBACK_MAX_ROOM_NAME_LENGTH: usize = 35;
@@ -192,7 +196,7 @@ async fn establish_connection(
             password: None,
         }),
         version: "1.2.255".to_string(),
-        realversion: "1.7.5".to_string(),
+        realversion: CLIENT_REALVERSION.to_string(),
         features: features_value,
         motd: None,
     };
