@@ -116,8 +116,33 @@ jobs:
             dist/*.dmg
             dist/Syncplay-setup.exe
 
+  server:
+    needs: version
+    if: needs.version.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, arch: x86_64}
+          - {os: ubuntu-24.04-arm, arch: aarch64}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Package syncplay-server
+        run: |
+          bash packaging/server/package.sh dist ${{ matrix.arch }}
+          tar -xOf dist/syncplay-server-*-linux-${{ matrix.arch }}.tar.gz --wildcards '*/syncplay-server' > "$RUNNER_TEMP/syncplay-server"
+          chmod +x "$RUNNER_TEMP/syncplay-server"
+          "$RUNNER_TEMP/syncplay-server" --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server-linux-${{ matrix.arch }}
+          if-no-files-found: error
+          path: dist/syncplay-server-*-linux-${{ matrix.arch }}.tar.gz
+
   release:
-    needs: [version, build]
+    needs: [version, build, server]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -129,6 +154,11 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           pattern: desktop-*
+          merge-multiple: true
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: server-*
           merge-multiple: true
           path: dist
       - name: Sign the NSH update manifest and checksum release files

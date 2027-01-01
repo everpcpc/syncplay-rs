@@ -52,6 +52,7 @@ make build   # Package the local platform under apps/desktop/.nsh/out
 - [syncplay-core](crates/core) implements the Syncplay 1.7.x protocol, synchronization, media indexing, configuration and player backends for mpv, VLC, MPlayer and MPC.
 - [syncplay-native](apps/desktop/ext/syncplay-native) owns the session, Tokio runtime, CLI, file pickers and the asynchronous bridge to NSH.
 - [The desktop app](apps/desktop) renders TSX and manages local input, navigation and updates.
+- [syncplay-server](crates/server) is a standalone Rust Syncplay server compatible with upstream `syncplayServer.py`.
 
 ## External Launchers
 
@@ -74,6 +75,17 @@ The Windows installer adds the application directory to the current user's
 `PATH`. Start a new terminal after installation so `ani-cli` can find
 `syncplay.exe`. The macOS app uses the same executable path as the official
 client: `/Applications/Syncplay.app/Contents/MacOS/syncplay`.
+
+## Server
+
+`syncplay-server` is a drop-in Rust replacement for the upstream Python `syncplayServer.py`, sharing the same CLI flags, wire protocol, controlled-room hashing, and SQLite `rooms.db` schema:
+
+```sh
+cargo build --release -p syncplay-server
+./target/release/syncplay-server --port 8999 --salt YOURSALT --rooms-db-file rooms.db
+```
+
+See [crates/server/README.md](crates/server/README.md) for all options, TLS setup, and a systemd example. Prebuilt Linux x64/ARM64 tarballs are attached to each release.
 
 ## Known Limitations
 
