@@ -1,4 +1,3 @@
-import mark from "../assets/syncplay.svg";
 import dusk from "../assets/dusk.jpg";
 import { createMotion, Scroll, Image, Text, View, signal, reduceMotion, token, type JSX } from "nsh";
 import { Button, Input, Select, Tooltip } from "nsh/base";
@@ -318,14 +317,6 @@ export function Toggle(p: { label: string; checked: boolean; change: (value: boo
         />
       </View>
     </Button>
-  );
-}
-export function Brand() {
-  return (
-    <View class={row}>
-      <Image src={mark} class="w-10 h-10" />
-      <Text class="text-xl font-bold text-foreground">Syncplay</Text>
-    </View>
   );
 }
 export const displayRoom = (s: string) => s.replace(/^\+(.+):[a-z0-9_]{12}$/i, "$1");

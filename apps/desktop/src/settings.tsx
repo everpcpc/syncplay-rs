@@ -29,7 +29,9 @@ import {
   flush,
   refreshing,
   indexTime,
+  boot,
 } from "./session";
+import { Updates } from "./updates";
 const langs = [
   ["en", "English"],
   ["zh-CN", "简体中文"],
@@ -434,7 +436,15 @@ export function Settings() {
             <PlayerSettings />
           ) : (
             <View class="gap-3">
-              {tab() === "general" && <Language />}
+              {tab() === "general" && (
+                <View class="gap-3">
+                  <Language />
+                  <View class="flex-row items-center justify-between px-2 py-1">
+                    <Text class={muted}>v{boot.version}</Text>
+                    <Updates />
+                  </View>
+                </View>
+              )}
               {tab() === "appearance" && (
                 <Toggle
                   label={t("root.theme_dark")}

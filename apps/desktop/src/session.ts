@@ -92,6 +92,26 @@ export const refreshing = signal(false),
   tls = signal(""),
   rtt = signal<number | null>(null),
   offset = signal<number | null>(null);
+// Status-bar readouts are smoothed so 1 Hz ping/offset updates neither flicker
+// between labels nor shift the surrounding layout.
+export const displayRtt = signal<number | null>(null),
+  syncDrift = signal<{ inSync: boolean; seconds: number } | null>(null);
+const IN_SYNC_ENTER_SECONDS = 0.25,
+  IN_SYNC_EXIT_SECONDS = 0.4;
+function smoothRtt(previous: number | null, next: number | null) {
+  if (next == null) return null;
+  const stepped = Math.round(next / 5) * 5;
+  return previous != null && Math.abs(stepped - previous) < 5 ? previous : stepped;
+}
+function smoothDrift(previous: { inSync: boolean; seconds: number } | null, next: number) {
+  const magnitude = Math.abs(next);
+  const inSync = previous?.inSync
+    ? magnitude < IN_SYNC_EXIT_SECONDS
+    : magnitude < IN_SYNC_ENTER_SECONDS;
+  // One decimal is plenty once outside the in-sync band and avoids 1 Hz twitching.
+  const seconds = (Math.round(magnitude * 10) / 10) * (next < 0 ? -1 : 1);
+  return { inSync, seconds };
+}
 // Keep unsent input across settings navigation. A session boundary clears it.
 export const chatDraft = signal("");
 export const joinDraft = {
@@ -185,6 +205,8 @@ function accept(e: Events) {
         chatDraft.set("");
       }
       connection.set({ connected: e.connection.connected, server: e.connection.server ?? "" });
+      displayRtt.set(null);
+      syncDrift.set(null);
     }
     if (e.players) players.set(e.players);
     if (e.messages) messages.update((old) => old.concat(e.messages!).slice(-1000));
@@ -196,8 +218,16 @@ function accept(e: Events) {
     if (e.index) indexTime.set(e.index);
     if (e.refreshing !== undefined) refreshing.set(e.refreshing);
     if (e.tls !== undefined) tls.set(e.tls);
-    if (e.rtt !== undefined) rtt.set(e.rtt);
-    if (e.offset !== undefined) offset.set(e.offset);
+    if (e.rtt !== undefined) {
+      rtt.set(e.rtt);
+      displayRtt.set(smoothRtt(displayRtt(), e.rtt));
+    }
+    if (e.offset !== undefined) {
+      offset.set(e.offset);
+      // Keep the last readout if the player briefly reports no file (e.g. while
+      // switching playlist items) instead of unmounting the label.
+      if (e.offset != null) syncDrift.set(smoothDrift(syncDrift(), e.offset));
+    }
   });
 }
 accept(boot);
