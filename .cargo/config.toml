@@ -1,0 +1,6 @@
+# Share one target directory across the root workspace (crates/*), the
+# syncplay-native extension workspace, and NSH's generated runner workspace so
+# shared dependencies (syncplay-core, tokio, rustls, ...) compile only once.
+# Override with CARGO_TARGET_DIR when an isolated build directory is needed.
+[build]
+target-dir = "target"

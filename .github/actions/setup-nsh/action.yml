@@ -54,4 +54,7 @@ runs:
           echo "CARGO_INCREMENTAL=0"
           echo "RUSTC_WRAPPER=sccache"
           echo "SCCACHE_GHA_ENABLED=true"
+          # Normalize paths against each compile's git root so C/C++ and Rust
+          # entries hit across workspaces and runner checkout paths.
+          echo "SCCACHE_BASEDIRS_GIT_ROOT=true"
         } >> "$GITHUB_ENV"
