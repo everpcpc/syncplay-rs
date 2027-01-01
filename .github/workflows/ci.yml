@@ -57,11 +57,19 @@ jobs:
           components: rustfmt, clippy
       - uses: taiki-e/install-action@nextest
       - uses: ./.github/actions/setup-nsh
+      # On PRs, run the native extension's Rust unit tests directly instead of
+      # `nsh test`, which spends 10-14 min building NSH's headless runner just
+      # to execute the single App.test.tsx UI test. Pushes to main run both.
       - name: Check core and desktop
         shell: bash
         run: |
           make lint
-          make test
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            make test
+          else
+            make test-core
+            make test-native
+          fi
       # Packaging builds the fat-LTO release runner (~10-13 min); release.yml
       # already packages on release, so PRs only verify lint + tests.
       - name: Package the native desktop app

@@ -4,7 +4,7 @@ NATIVE := $(APP)/ext/syncplay-native/Cargo.toml
 VERSION_FILES := $(APP)/nsh.json $(APP)/nsh.lock $(NATIVE) $(dir $(NATIVE))Cargo.lock
 PLATFORM := $(shell uname -s | sed -e 's/Darwin/macos/' -e 's/Linux/linux/' -e 's/^MINGW.*/windows/')
 
-.PHONY: run build format lint lint-core test test-core
+.PHONY: run build format lint lint-core test test-core test-native
 run:
 	cd $(APP) && nsh run
 
@@ -29,6 +29,11 @@ lint:
 
 test-core:
 	cargo nextest run --workspace
+
+# Rust unit tests of the native extension only: skips building NSH's headless
+# runner (~10-14 min) that `nsh test` needs for App.test.tsx.
+test-native:
+	cargo nextest run --manifest-path $(NATIVE)
 
 test:
 	$(MAKE) test-core
