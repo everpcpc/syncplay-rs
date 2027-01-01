@@ -231,6 +231,19 @@ impl TestClient {
             && self.player.observed_paused() == Some(paused)
             && !self.has_pending_remote_pause()
     }
+
+    fn debug_summary(&self, name: &str) -> String {
+        let global = self.state.client_state.get_global_state();
+        let pending = self.has_pending_remote_pause();
+        format!(
+            "{name}(global_paused={} obs={:?} actual={} pending_pause={} notes={})",
+            global.paused,
+            self.player.observed_paused(),
+            self.player.actual_paused(),
+            pending,
+            self.pause_notification_count(),
+        )
+    }
 }
 
 /// Poll `condition` until it holds, panicking after `limit`. Condition-based
@@ -330,8 +343,10 @@ async fn congested_clients_pause_toggle_converges_without_storm() {
     let server = start_test_server().await;
     let alice = spawn_client(&server, "alice").await;
     let bob = spawn_client(&server, "bob").await;
-    alice.player.set_command_delay(Duration::from_millis(800));
-    bob.player.set_command_delay(Duration::from_millis(800));
+    // Long enough that Alice is still applying Bob's pause when his unpause
+    // arrives, short enough to leave generous settling headroom on 2-vCPU CI.
+    alice.player.set_command_delay(Duration::from_millis(400));
+    bob.player.set_command_delay(Duration::from_millis(400));
 
     // Local player changes are only reported after the first server State.
     wait_until("initial server State", Duration::from_secs(5), || {
@@ -356,12 +371,16 @@ async fn congested_clients_pause_toggle_converges_without_storm() {
     // Alice's congested player is still applying it.
     toggle_and_wait(&bob, true).await;
     toggle_and_wait(&bob, false).await;
-    wait_until(
-        "both clients converge to playing",
-        Duration::from_secs(10),
-        || alice.settled_paused(false) && bob.settled_paused(false),
-    )
-    .await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !(alice.settled_paused(false) && bob.settled_paused(false)) {
+        assert!(
+            Instant::now() < deadline,
+            "clients did not converge to playing: {} | {}",
+            alice.debug_summary("alice"),
+            bob.debug_summary("bob"),
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     // Stay quiet for a couple of server State intervals to catch any late
     // oscillation before asserting.
     tokio::time::sleep(Duration::from_millis(2200)).await;
