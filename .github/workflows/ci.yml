@@ -41,38 +41,15 @@ jobs:
           make lint-core
           make test-core
 
-  # On pull requests Windows only runs the Rust workspace tests; the full
-  # Windows desktop build runs on pushes to main.
-  windows-core:
-    name: Core (windows-latest)
-    if: github.event_name == 'pull_request'
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@nextest
-      - uses: mozilla-actions/sccache-action@v0.0.11
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: syncplay-cargo
-          cache-targets: "false"
-          cache-bin: "false"
-      - name: Use the toolchain compiler directly on Windows
-        shell: pwsh
-        run: |
-          $rustc = rustup which rustc
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "RUSTC=$rustc" >> $env:GITHUB_ENV
-      - name: Test core and server
-        run: make test-core
-
+  # Pull requests only gate on ubuntu-latest; pushes to main build and verify
+  # every shipped desktop platform.
   desktop:
     name: Desktop (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest","ubuntu-24.04-arm","macos-latest","windows-latest"]') || fromJSON('["ubuntu-latest","macos-latest"]') }}
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest","ubuntu-24.04-arm","macos-latest","windows-latest"]') || fromJSON('["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
