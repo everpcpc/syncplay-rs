@@ -137,7 +137,7 @@ export function Users() {
   const enter = entrance(80);
   return (
     <View class={panel} style={enter}>
-      <View class="flex-row items-center border-b border-border px-4 py-3 gap-2">
+      <View class="flex-row items-center border-b border-border px-3.5 py-2 gap-2">
         <Icon name="users" />
         <Text class={"flex-1 " + title} style={{ numberOfLines: 1 }}>
           {displayRoom(currentRoom())}
@@ -150,14 +150,14 @@ export function Users() {
           click={() => page.set("rooms")}
         />
       </View>
-      <Scroll class="flex-1" contentClass="p-4 gap-3">
+      <Scroll class="flex-1" contentClass="p-3 gap-2.5">
         {users()
           .filter((u) => u.room === currentRoom())
           .map((u) => (
-            <View class="flex-row items-center gap-3 py-1">
-              <Avatar name={u.username} />
+            <View class="flex-row items-center gap-2.5 py-0.5">
+              <Avatar name={u.username} ready={u.isReady} />
               {u.isController && <Icon name="crown" size={16} color="#ef9f33" />}
-              <View class="flex-1 gap-1">
+              <View class="flex-1 gap-0.5">
                 <Text class="text-foreground font-medium" style={{ numberOfLines: 1 }}>
                   {u.username}
                   {u.username === user().username ? " · " + t("users.you") : ""}
@@ -170,13 +170,6 @@ export function Users() {
                     : ""}
                 </Text>
               </View>
-              <Text
-                class={
-                  u.isReady ? "text-success font-semibold text-xs" : "text-xs text-muted-foreground"
-                }
-              >
-                {t(u.isReady ? "users.ready" : "users.not_ready")}
-              </Text>
             </View>
           ))}
       </Scroll>

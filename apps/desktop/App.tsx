@@ -1,4 +1,4 @@
-import { mount, Text, token, View } from "nsh";
+import { createMotion, effect, mount, reduceMotion, Text, token, View } from "nsh";
 import { Window } from "nsh/desktop";
 import {
   start,
@@ -39,9 +39,32 @@ function Main() {
       ? t("root.in_sync")
       : t(d.seconds > 0 ? "root.ahead" : "root.behind", { n: Math.abs(d.seconds).toFixed(1) });
   };
+  // Animate the latency number whenever the smoothed value steps to a new one.
+  const pingMotion = createMotion();
+  let previousRtt: number | null = null;
+  effect(() => {
+    const value = displayRtt();
+    if (value != null && previousRtt != null && value !== previousRtt && !reduceMotion()) {
+      void pingMotion.play({
+        keyframes: { opacity: [0.3, 1], translateY: [4, 0] },
+        duration: 240,
+        easing: "easeOut",
+      });
+    }
+    previousRtt = value;
+  });
+  // Notices float above the content and auto-dismiss so they never shift layout.
+  effect(() => {
+    const message = notice();
+    if (!message) return;
+    const timer = setTimeout(() => {
+      if (notice() === message) notice.set("");
+    }, 4500);
+    return () => clearTimeout(timer);
+  });
   return (
     <View class={"flex-1 bg-muted" + motion()}>
-      <View class="flex-row items-center px-4 py-1.5 gap-1.5 bg-background border-b border-border">
+      <View class="flex-row items-center px-4 py-1 gap-1.5 bg-background border-b border-border">
         {online() && page() === "main" ? (
           <NowPlaying />
         ) : (
@@ -88,14 +111,7 @@ function Main() {
           />
         )}
       </View>
-      {notice() !== "" && (
-        <View class="flex-row items-center gap-2 bg-accent px-6 py-2">
-          <Icon name="info" />
-          <Text class="flex-1 text-accent-foreground text-sm">{notice()}</Text>
-          <Action small icon="x" hint={t("common.close")} click={() => notice.set("")} />
-        </View>
-      )}
-      <View class="flex-1 p-4">
+      <View class="flex-1 p-3">
         {page() === "setup" ? (
           <Setup />
         ) : page() === "settings" ? (
@@ -108,7 +124,7 @@ function Main() {
           <Workspace />
         )}
       </View>
-      <View class="flex-row items-center gap-3 px-4 py-1.5 bg-background border-t border-border">
+      <View class="flex-row items-center gap-3 px-4 py-1 bg-background border-t border-border">
         <View class={"rounded-full h-2 w-2 " + (online() ? "bg-success" : "bg-slate-400")} />
         <Text class={muted} style={{ numberOfLines: 1 }}>
           {online() ? connection().server : t("common.not_connected")}
@@ -123,7 +139,7 @@ function Main() {
         {online() && (
           <View class="flex-row items-center gap-1" style={{ width: 68 }}>
             <Icon name="signal" size={15} />
-            <Text class={muted} style={{ numberOfLines: 1 }}>
+            <Text class={muted} style={{ ...pingMotion.style, numberOfLines: 1 }}>
               {displayRtt() == null ? "–" : displayRtt() + " ms"}
             </Text>
           </View>
@@ -140,6 +156,26 @@ function Main() {
         <Text class={muted}>v{boot.version}</Text>
         {hasUpdate() && <Updates />}
       </View>
+      {notice() !== "" && (
+        <View
+          class="absolute left-0 right-0 items-center"
+          style={{ top: 46, pointerEvents: "box-none" }}
+        >
+          <View
+            class="flex-row items-center gap-2 bg-accent border border-border rounded-xl pl-3 pr-1.5 py-1.5"
+            style={{ maxWidth: 560, boxShadow: "0 8px 24px rgba(15,18,40,0.16)" }}
+          >
+            <Icon name="info" size={16} />
+            <Text
+              class="text-accent-foreground text-sm"
+              style={{ flexShrink: 1, numberOfLines: 2 }}
+            >
+              {notice()}
+            </Text>
+            <Action small icon="x" hint={t("common.close")} click={() => notice.set("")} />
+          </View>
+        </View>
+      )}
     </View>
   );
 }

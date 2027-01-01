@@ -61,7 +61,7 @@ function Chat() {
   }
   return (
     <View class={panel} style={enter}>
-      <View class="flex-row gap-1 items-center px-4 py-3 border-b border-border">
+      <View class="flex-row gap-1 items-center px-3.5 py-2 border-b border-border">
         <Icon name="message-circle" size={19} />
         <View class="w-1" />
         {["all", "chat", "events"].map((f) => (
@@ -102,11 +102,11 @@ function Chat() {
         empty={<Text class="text-muted-foreground p-5">{t("chat.empty_" + filter())}</Text>}
       >
         {(m) => (
-          <View class="px-5 py-2">
+          <View class="px-4 py-1.5">
             {m().username ? (
-              <View class="flex-row gap-3">
+              <View class="flex-row gap-2.5">
                 <Avatar name={m().username!} />
-                <View class="flex-1 items-start gap-1.5" selectable>
+                <View class="flex-1 items-start gap-1" selectable>
                   <View class="flex-row items-center gap-2">
                     <Text
                       class="text-foreground text-sm font-semibold"
@@ -120,7 +120,7 @@ function Chat() {
                   </View>
                   <View
                     class={
-                      "rounded-2xl rounded-tl-sm px-4 py-2.5 " +
+                      "rounded-2xl rounded-tl-sm px-3.5 py-2 " +
                       (m().username === user().username ? "bg-accent" : "bg-muted")
                     }
                     style={{ maxWidth: "100%" }}
@@ -152,7 +152,7 @@ function Chat() {
       {unread() && (
         <Action label={t("chat.new_messages")} icon="arrow-down" click={() => bottom(true)} />
       )}
-      <View class="flex-row items-center gap-2 p-4">
+      <View class="flex-row items-center gap-2 p-3">
         <View class="flex-1">
           <Field
             id="chat"
@@ -222,7 +222,8 @@ function Queue() {
     >
       <View
         class={
-          "flex-row items-center gap-1 px-4 border-b border-border " + (compact() ? "py-1" : "py-3")
+          "flex-row items-center gap-1 px-3.5 border-b border-border " +
+          (compact() ? "py-1" : "py-2")
         }
       >
         <Icon name="list-video" size={20} />
@@ -249,7 +250,7 @@ function Queue() {
           click={() => add("media")}
         />
       </View>
-      <Scroll class="flex-1" contentClass="p-2 gap-1">
+      <Scroll class="flex-1" contentClass="p-1.5 gap-0.5">
         {items().length === 0 && (
           <View class={compact() ? "items-center gap-1" : "items-center p-3 gap-2"}>
             {!compact() && (
@@ -303,7 +304,8 @@ function Queue() {
       </Scroll>
       <View
         class={
-          "flex-row items-center px-2 gap-1 border-t border-border " + (compact() ? "py-1" : "py-2")
+          "flex-row items-center px-2 gap-1 border-t border-border " +
+          (compact() ? "py-0.5" : "py-1.5")
         }
       >
         <Action
@@ -383,8 +385,9 @@ export function NowPlaying() {
         small
         id="ready"
         primary={!!self()?.isReady}
+        selected={!self()?.isReady}
         icon={self()?.isReady ? "check-check" : "check"}
-        label={t(self()?.isReady ? "users.ready" : "users.not_ready")}
+        hint={t(self()?.isReady ? "users.ready" : "users.not_ready")}
         click={() => run({ op: "ready", ready: !self()?.isReady })}
       />
     </View>
