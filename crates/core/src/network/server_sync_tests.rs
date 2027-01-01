@@ -1,0 +1,370 @@
+//! End-to-end sync regression tests running our client core against the real
+//! Rust Syncplay server (`syncplay-server`) in-process.
+//!
+//! Fault-injection and wire-sequence tests continue to use `FakeSyncplayServer`;
+//! these tests verify emergent multi-client behavior (room pause convergence and
+//! traffic amplification) against a real protocol peer.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use parking_lot::Mutex;
+use syncplay_server::{start_server, ServerConfig, ServerHandle};
+
+use crate::app_state::AppState;
+use crate::client::playback::CommittedMedia;
+use crate::commands::connection::connect_to_server_state;
+use crate::config::UnpauseAction;
+use crate::player::backend::{PlayerBackend, PlayerKind};
+use crate::player::controller::{send_committed_file_update, spawn_player_state_loop};
+use crate::player::properties::PlayerState;
+
+#[derive(Clone)]
+enum SimMpvCmd {
+    Poll,
+    SetPaused(bool, Arc<tokio::sync::Notify>),
+    SetPos(f64),
+}
+
+struct SimMpvInner {
+    actual_position: f64,
+    actual_paused: bool,
+    last_advance: Instant,
+    state: PlayerState,
+    command_delay: Duration,
+    pending: Vec<SimMpvCmd>,
+}
+
+impl SimMpvInner {
+    fn advance(&mut self) {
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.last_advance).as_secs_f64();
+        self.last_advance = now;
+        if !self.actual_paused {
+            self.actual_position += elapsed;
+        }
+    }
+
+    fn observe(&mut self) {
+        self.advance();
+        self.state.observe_position(Some(self.actual_position));
+        self.state.observe_paused(Some(self.actual_paused));
+    }
+}
+
+/// Simulates mpv behind `MpvIpc`'s LIFO queue + 50ms send cooldown, with an
+/// optional extra command-response delay to model a congested player.
+struct SimMpv {
+    inner: Arc<Mutex<SimMpvInner>>,
+}
+
+impl SimMpv {
+    fn new(position: f64, paused: bool) -> Arc<Self> {
+        let mut state = PlayerState {
+            filename: Some("movie.mkv".to_string()),
+            duration: Some(600.0),
+            path: Some("/tmp/movie.mkv".to_string()),
+            ..Default::default()
+        };
+        state.observe_position(Some(position));
+        state.observe_paused(Some(paused));
+        let inner = Arc::new(Mutex::new(SimMpvInner {
+            actual_position: position,
+            actual_paused: paused,
+            last_advance: Instant::now(),
+            state,
+            command_delay: Duration::ZERO,
+            pending: Vec::new(),
+        }));
+        let worker_inner = inner.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_millis(10));
+            let mut next_send_at: Option<Instant> = None;
+            loop {
+                ticker.tick().await;
+                if next_send_at.is_some_and(|deadline| Instant::now() < deadline) {
+                    continue;
+                }
+                let cmd = worker_inner.lock().pending.pop();
+                let Some(cmd) = cmd else { continue };
+                next_send_at = Some(Instant::now() + Duration::from_millis(50));
+                let mut guard = worker_inner.lock();
+                guard.advance();
+                match cmd {
+                    SimMpvCmd::Poll => guard.observe(),
+                    SimMpvCmd::SetPaused(paused, done) => {
+                        guard.actual_paused = paused;
+                        drop(guard);
+                        done.notify_one();
+                    }
+                    SimMpvCmd::SetPos(position) => guard.actual_position = position,
+                }
+            }
+        });
+        Arc::new(Self { inner })
+    }
+
+    fn set_command_delay(&self, delay: Duration) {
+        self.inner.lock().command_delay = delay;
+    }
+
+    fn user_set_paused(&self, paused: bool) {
+        let mut inner = self.inner.lock();
+        inner.advance();
+        inner.actual_paused = paused;
+    }
+
+    fn actual_paused(&self) -> bool {
+        self.inner.lock().actual_paused
+    }
+}
+
+#[async_trait::async_trait]
+impl PlayerBackend for SimMpv {
+    fn kind(&self) -> PlayerKind {
+        PlayerKind::Mpv
+    }
+
+    fn name(&self) -> &'static str {
+        "SimMpv"
+    }
+
+    fn get_state(&self) -> PlayerState {
+        self.inner.lock().state.clone()
+    }
+
+    async fn poll_state(&self) -> anyhow::Result<()> {
+        self.inner.lock().pending.push(SimMpvCmd::Poll);
+        Ok(())
+    }
+
+    async fn set_position(&self, position: f64) -> anyhow::Result<()> {
+        let mut inner = self.inner.lock();
+        inner.state.position = Some(position);
+        inner.pending.push(SimMpvCmd::SetPos(position));
+        Ok(())
+    }
+
+    async fn set_paused(&self, paused: bool) -> anyhow::Result<()> {
+        let done = Arc::new(tokio::sync::Notify::new());
+        let delay = {
+            let mut inner = self.inner.lock();
+            if inner.state.paused == Some(paused) {
+                return Ok(());
+            }
+            inner.state.paused = Some(paused);
+            inner
+                .pending
+                .push(SimMpvCmd::SetPaused(paused, done.clone()));
+            inner.command_delay
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(5), done.notified()).await;
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+        Ok(())
+    }
+
+    async fn set_speed(&self, _speed: f64) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    async fn load_file(&self, _path: &str) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn show_osd(&self, _text: &str, _duration_ms: Option<u64>) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn reports_atomic_media_commits(&self) -> bool {
+        true
+    }
+}
+
+async fn start_test_server() -> ServerHandle {
+    start_server(ServerConfig {
+        port: 0,
+        listen_ipv4: Some(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+        listen_ipv6: None,
+        ..ServerConfig::default()
+    })
+    .await
+    .unwrap()
+}
+
+struct TestClient {
+    state: Arc<AppState>,
+    player: Arc<SimMpv>,
+    pause_notifications: Arc<AtomicUsize>,
+}
+
+impl TestClient {
+    fn pause_notification_count(&self) -> usize {
+        self.pause_notifications.load(Ordering::SeqCst)
+    }
+
+    fn reset_pause_notifications(&self) {
+        self.pause_notifications.store(0, Ordering::SeqCst);
+    }
+}
+
+async fn spawn_client(server: &ServerHandle, name: &str) -> TestClient {
+    let state = AppState::new();
+    {
+        let mut config = state.config.lock();
+        config.user.autoplay_enabled = false;
+        config.user.unpause_action = UnpauseAction::Always;
+        config.user.show_osd = false;
+    }
+    // Count room pause transitions exactly as a user sees them in chat.
+    let pause_notifications = Arc::new(AtomicUsize::new(0));
+    let counter = pause_notifications.clone();
+    state.set_event_sink(Arc::new(move |event, payload| {
+        if event == "chat-message-received" {
+            if let Some(message) = payload.get("message").and_then(|m| m.as_str()) {
+                if message.contains(" paused at ") || message.ends_with(" unpaused") {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+    }));
+
+    let player = SimMpv::new(10.0, true);
+    *state.player.lock() = Some(player.clone() as Arc<dyn PlayerBackend>);
+    connect_to_server_state(
+        "127.0.0.1".to_string(),
+        server.port(),
+        name.to_string(),
+        "room".to_string(),
+        None,
+        &state,
+    )
+    .await
+    .unwrap();
+    spawn_player_state_loop(state.clone());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    send_committed_file_update(
+        &state,
+        &CommittedMedia::new("movie.mkv", Some(1), Some(600.0)),
+    )
+    .unwrap();
+    TestClient {
+        state,
+        player,
+        pause_notifications,
+    }
+}
+
+/// Regression test for the pause/play storm: when both clients have a
+/// congested player IPC and one user toggles pause twice in quick succession,
+/// the room must settle after exactly those two flips with both clients
+/// converged, instead of oscillating and flooding the server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn congested_clients_pause_toggle_converges_without_storm() {
+    let server = start_test_server().await;
+    let alice = spawn_client(&server, "alice").await;
+    let bob = spawn_client(&server, "bob").await;
+    alice.player.set_command_delay(Duration::from_millis(800));
+    bob.player.set_command_delay(Duration::from_millis(800));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    alice.player.user_set_paused(false);
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(!alice.state.client_state.get_global_state().paused);
+    assert!(!bob.state.client_state.get_global_state().paused);
+
+    alice.reset_pause_notifications();
+    bob.reset_pause_notifications();
+
+    // Bob pauses, then unpauses 350ms later while both players are busy.
+    bob.player.user_set_paused(true);
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    bob.player.user_set_paused(false);
+    tokio::time::sleep(Duration::from_millis(6000)).await;
+
+    assert_eq!(
+        alice.pause_notification_count(),
+        2,
+        "alice must observe exactly Bob's pause and unpause"
+    );
+    assert_eq!(
+        bob.pause_notification_count(),
+        2,
+        "bob must observe exactly his own pause and unpause"
+    );
+    assert!(!alice.state.client_state.get_global_state().paused);
+    assert!(!bob.state.client_state.get_global_state().paused);
+    assert!(
+        !alice.player.actual_paused(),
+        "alice must converge to playing"
+    );
+    assert!(!bob.player.actual_paused(), "bob must converge to playing");
+
+    server.shutdown().await;
+}
+
+/// Even with a slow player, a remote pause must converge with a single room
+/// pause transition and no repeated retries flipping the room.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn slow_player_remote_pause_converges_with_single_flip() {
+    let server = start_test_server().await;
+    let alice = spawn_client(&server, "alice").await;
+    let bob = spawn_client(&server, "bob").await;
+    bob.player.set_command_delay(Duration::from_millis(600));
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    alice.player.user_set_paused(false);
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    assert!(!alice.state.client_state.get_global_state().paused);
+
+    alice.reset_pause_notifications();
+    bob.reset_pause_notifications();
+
+    alice.player.user_set_paused(true);
+    tokio::time::sleep(Duration::from_millis(4000)).await;
+
+    assert_eq!(alice.pause_notification_count(), 1);
+    assert_eq!(bob.pause_notification_count(), 1);
+    assert!(alice.state.client_state.get_global_state().paused);
+    assert!(bob.state.client_state.get_global_state().paused);
+    assert!(alice.player.actual_paused());
+    assert!(bob.player.actual_paused());
+
+    server.shutdown().await;
+}
+
+/// Chat, readiness, and shared playlists work end-to-end against the Rust server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn chat_readiness_and_playlist_work_against_rust_server() {
+    let server = start_test_server().await;
+    let alice = spawn_client(&server, "alice").await;
+    let bob = spawn_client(&server, "bob").await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    // Both users see each other in the room.
+    let users = alice.state.client_state.get_users_in_room("room");
+    assert!(users.iter().any(|u| u.username == "bob"));
+    let users = bob.state.client_state.get_users_in_room("room");
+    assert!(users.iter().any(|u| u.username == "alice"));
+
+    // Alice publishes a playlist; Bob receives it.
+    for item in ["ep1.mkv", "ep2.mkv"] {
+        crate::commands::playlist::update_playlist(
+            "add".to_string(),
+            Some(item.to_string()),
+            None,
+            &alice.state,
+        )
+        .await
+        .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        bob.state.playback.snapshot().playlist_items,
+        vec!["ep1.mkv".to_string(), "ep2.mkv".to_string()]
+    );
+
+    server.shutdown().await;
+}

@@ -1,5 +1,5 @@
 [workspace]
 resolver = "2"
-members = ["crates/core"]
+members = ["crates/core", "crates/server"]
 # NSH manages its generated host workspace and the extension's lockfile.
 exclude = ["apps/desktop"]
