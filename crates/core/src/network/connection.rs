@@ -2,15 +2,13 @@ use anyhow::{Context, Result};
 use futures::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use rustls::pki_types::CertificateDer;
-use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Duration, Instant};
 use tokio_util::codec::Framed;
 use tracing::{debug, error, info, warn};
 
-use super::messages::{IgnoringInfo, PingInfo, PlayState, ProtocolMessage, StateMessage};
-use super::ping::PingService;
+use super::messages::ProtocolMessage;
 use super::protocol::SyncplayCodec;
 use super::tls::{upgrade_to_tls, TlsInfo};
 
@@ -130,7 +128,6 @@ pub struct Connection {
     // Record transport-level protocol activity before the application consumes
     // it. Player corrections can delay the application receiver indefinitely.
     last_global_state_received: std::sync::Arc<Mutex<Option<Instant>>>,
-    client_rtt_bits: std::sync::Arc<AtomicU64>,
 }
 
 impl Connection {
@@ -142,7 +139,6 @@ impl Connection {
             tx: std::sync::Arc::new(Mutex::new(None)),
             terminal_error: std::sync::Arc::new(Mutex::new(None)),
             last_global_state_received: std::sync::Arc::new(Mutex::new(None)),
-            client_rtt_bits: std::sync::Arc::new(AtomicU64::new(0.0_f64.to_bits())),
         }
     }
 
@@ -162,8 +158,6 @@ impl Connection {
         *self.port.lock() = port;
         *self.terminal_error.lock() = None;
         *self.last_global_state_received.lock() = None;
-        self.client_rtt_bits
-            .store(0.0_f64.to_bits(), Ordering::Release);
 
         // Connect TCP stream
         let address = format!("{}:{}", host, port);
@@ -194,7 +188,6 @@ impl Connection {
         let tx_ref = self.tx.clone();
         let terminal_error_ref = self.terminal_error.clone();
         let last_global_state_received_ref = self.last_global_state_received.clone();
-        let client_rtt_bits_ref = self.client_rtt_bits.clone();
         tokio::spawn(async move {
             info!("Connection loop started");
             let mut idle_tick = tokio::time::interval(Duration::from_secs(10));
@@ -253,21 +246,9 @@ impl Connection {
                                 if matches!(&msg, ProtocolMessage::State { State } if State.playstate.is_some()) {
                                     *last_global_state_received_ref.lock() = Some(last_received);
                                 }
-                                // Keepalive is a transport concern. Never make it
-                                // wait for playback or other application handlers.
-                                if let Some(ack) = state_ping_acknowledgement(
-                                    &msg,
-                                    f64::from_bits(client_rtt_bits_ref.load(Ordering::Acquire)),
-                                ) {
-                                    if let Err(e) = transport.send(ack).await {
-                                        error!(
-                                            error = %format!("{e:#}"),
-                                            idle_seconds = last_received.elapsed().as_secs_f64(),
-                                            "connection_lifecycle: heartbeat write failed"
-                                        );
-                                        break;
-                                    }
-                                }
+                                // State replies are owned exclusively by the
+                                // application layer so each inbound State gets
+                                // exactly one ordered reply, matching upstream.
                                 if msg_tx.send(msg).is_err() {
                                     warn!("Failed to forward received message");
                                     break;
@@ -305,10 +286,6 @@ impl Connection {
         });
 
         Ok((msg_rx, peer_address))
-    }
-
-    pub fn set_client_rtt(&self, rtt: f64) {
-        self.client_rtt_bits.store(rtt.to_bits(), Ordering::Release);
     }
 
     /// Return and clear a timed-out global-State timestamp. Clearing it makes
@@ -439,48 +416,6 @@ impl Connection {
     }
 }
 
-/// Build the transport-level half of a State response. The application sends
-/// its corrected local playstate separately, without repeating the ping exchange.
-///
-/// The server refreshes its watcher clock for every State, but only advances
-/// the stored position when playstate is present. Echo the authoritative
-/// server playstate so keepalives cannot freeze that clock. Strip doSeek to
-/// avoid repeating a forced action before the corrected local response.
-fn state_ping_acknowledgement(
-    message: &ProtocolMessage,
-    client_rtt: f64,
-) -> Option<ProtocolMessage> {
-    let ProtocolMessage::State { State } = message else {
-        return None;
-    };
-    let ping = State.ping.as_ref()?;
-    let server_ignore = State
-        .ignoring_on_the_fly
-        .as_ref()
-        .and_then(|ignoring| ignoring.server)
-        .filter(|server| *server != 0);
-    Some(ProtocolMessage::State {
-        State: StateMessage {
-            playstate: State.playstate.as_ref().map(|playstate| PlayState {
-                position: playstate.position,
-                paused: playstate.paused,
-                do_seek: None,
-                set_by: None,
-            }),
-            ping: Some(PingInfo {
-                latency_calculation: ping.latency_calculation,
-                client_latency_calculation: Some(PingService::new_timestamp()),
-                client_rtt: Some(client_rtt),
-                server_rtt: None,
-            }),
-            ignoring_on_the_fly: server_ignore.map(|server| IgnoringInfo {
-                server: Some(server),
-                client: None,
-            }),
-        },
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Connection, TerminalConnectionError};
@@ -493,17 +428,18 @@ mod tests {
     use tokio::time::{timeout, Duration};
 
     #[tokio::test]
-    async fn state_pings_are_acknowledged_without_application_processing() {
+    async fn transport_never_auto_replies_to_state_messages() {
         let mut server = FakeSyncplayServer::start().await.unwrap();
         let connection = Connection::new();
-        let (_receiver, _) = connection
+        let (mut receiver, _) = connection
             .connect(server.host(), server.port())
             .await
             .unwrap();
-        connection.set_client_rtt(0.123);
 
+        // The transport forwards State messages to the application without
+        // sending its own acknowledgement; otherwise the server would receive
+        // out-of-order playstates and duplicate `ignoringOnTheFly.server`.
         for index in 0..3 {
-            let server_ignore = (index == 1).then_some(7);
             server
                 .send(ProtocolMessage::State {
                     State: StateMessage {
@@ -519,39 +455,29 @@ mod tests {
                             client_rtt: None,
                             server_rtt: None,
                         }),
-                        ignoring_on_the_fly: server_ignore.map(|server| IgnoringInfo {
-                            server: Some(server),
+                        ignoring_on_the_fly: (index == 1).then_some(IgnoringInfo {
+                            server: Some(7),
                             client: None,
                         }),
                     },
                 })
                 .unwrap();
-
-            let response = timeout(Duration::from_secs(2), server.next_received())
-                .await
-                .expect("transport heartbeat must not wait for the application receiver")
-                .unwrap();
-            let ProtocolMessage::State { State } = response else {
-                panic!("expected State heartbeat, got {response:?}");
-            };
-            let playstate = State
-                .playstate
-                .expect("heartbeat must preserve the server clock");
-            assert_eq!(playstate.position, index as f64);
-            assert!(playstate.paused);
-            assert_eq!(playstate.do_seek, None);
-            assert_eq!(playstate.set_by, None);
-            let ping = State.ping.unwrap();
-            assert_eq!(ping.latency_calculation, Some(100.0 + index as f64));
-            assert!(ping.client_latency_calculation.is_some());
-            assert_eq!(ping.client_rtt, Some(0.123));
-            assert_eq!(
-                State
-                    .ignoring_on_the_fly
-                    .and_then(|ignoring| ignoring.server),
-                server_ignore
-            );
         }
+
+        for _ in 0..3 {
+            assert!(matches!(
+                timeout(Duration::from_secs(2), receiver.recv())
+                    .await
+                    .unwrap(),
+                Some(ProtocolMessage::State { .. })
+            ));
+        }
+        assert!(
+            timeout(Duration::from_millis(150), server.next_received())
+                .await
+                .is_err(),
+            "transport must not send its own State reply"
+        );
 
         connection.disconnect();
         server.close();

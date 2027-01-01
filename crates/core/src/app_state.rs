@@ -20,6 +20,7 @@ use crate::network::connection::Connection;
 use crate::network::messages::HelloMessage;
 use crate::network::ping::PingService;
 use crate::player::backend::{PlayerBackend, PlayerKind};
+use crate::player::sync_worker::PlayerSyncQueue;
 
 /// Receives UI events emitted by the core (event name, JSON payload).
 pub type EventSink = Arc<dyn Fn(&str, serde_json::Value) + Send + Sync>;
@@ -74,6 +75,8 @@ pub struct AppState {
     pub last_protocol_activity: Arc<Mutex<Option<Instant>>>,
     /// Latest local playback state
     pub local_playback_state: Arc<Mutex<LocalPlaybackState>>,
+    /// Serializes remote player corrections off the network receive loop
+    pub player_sync: Arc<PlayerSyncQueue>,
     /// Ignoring-on-the-fly counters
     pub ignoring_on_the_fly: Arc<Mutex<IgnoringOnTheFlyState>>,
     /// Server feature support
@@ -201,6 +204,7 @@ impl AppState {
             last_connect_time: Arc::new(Mutex::new(None)),
             last_protocol_activity: Arc::new(Mutex::new(None)),
             local_playback_state: Arc::new(Mutex::new(LocalPlaybackState::new())),
+            player_sync: Arc::new(PlayerSyncQueue::new()),
             ignoring_on_the_fly: Arc::new(Mutex::new(IgnoringOnTheFlyState::default())),
             server_features: Arc::new(Mutex::new(ServerFeatures::default())),
             last_rewind_time: Arc::new(Mutex::new(None)),
@@ -311,6 +315,7 @@ impl Default for AppState {
             last_connect_time: Arc::new(Mutex::new(None)),
             last_protocol_activity: Arc::new(Mutex::new(None)),
             local_playback_state: Arc::new(Mutex::new(LocalPlaybackState::new())),
+            player_sync: Arc::new(PlayerSyncQueue::new()),
             ignoring_on_the_fly: Arc::new(Mutex::new(IgnoringOnTheFlyState::default())),
             server_features: Arc::new(Mutex::new(ServerFeatures::default())),
             last_rewind_time: Arc::new(Mutex::new(None)),
@@ -369,7 +374,7 @@ pub struct ServerFeatures {
     pub max_filename_length: Option<usize>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoomWarningState {
     pub alone: bool,
     pub file_differences: Option<String>,
