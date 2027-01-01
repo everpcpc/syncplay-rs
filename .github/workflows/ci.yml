@@ -8,39 +8,91 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # Keep file/line backtraces while shrinking debug rlibs (nsh-base alone is
+  # ~280 MB with full debuginfo), which speeds up linking and sccache transfers.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  RUSTC_WRAPPER: sccache
+  SCCACHE_GHA_ENABLED: "true"
+  # Normalize paths against each compile's git root so entries hit across
+  # workspaces (root, syncplay-native, NSH's generated runner) and runners.
+  SCCACHE_BASEDIRS_GIT_ROOT: "true"
 
 jobs:
-  test:
-    name: Test
+  # Fast feedback for Rust changes (~2 min): no GTK/WebKit/NSH toolchain needed.
+  core:
+    name: Core (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@nextest
+      - uses: mozilla-actions/sccache-action@v0.0.11
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: syncplay-cargo
+          cache-targets: "false"
+          cache-bin: "false"
+      - name: Lint and test core and server
+        run: |
+          make lint-core
+          make test-core
+
+  # On pull requests Windows only runs the Rust workspace tests; the full
+  # Windows desktop build runs on pushes to main.
+  windows-core:
+    name: Core (windows-latest)
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@nextest
+      - uses: mozilla-actions/sccache-action@v0.0.11
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: syncplay-cargo
+          cache-targets: "false"
+          cache-bin: "false"
+      - name: Use the toolchain compiler directly on Windows
+        shell: pwsh
+        run: |
+          $rustc = rustup which rustc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "RUSTC=$rustc" >> $env:GITHUB_ENV
+      - name: Test core and server
+        run: make test-core
+
+  desktop:
+    name: Desktop (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
-
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest","ubuntu-24.04-arm","macos-latest","windows-latest"]') || fromJSON('["ubuntu-latest","ubuntu-24.04-arm","macos-latest"]') }}
     steps:
-    - uses: actions/checkout@v7
-
-    - name: Setup Rust
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        components: rustfmt, clippy
-
-    - name: Setup nextest
-      uses: taiki-e/install-action@nextest
-
-    - uses: ./.github/actions/setup-nsh
-
-    - name: Check core and desktop
-      shell: bash
-      run: |
-        make lint
-        make test
-
-    - name: Package the native desktop app
-      shell: bash
-      run: |
-        if [[ "$RUNNER_OS" == Linux ]]; then
-          bash packaging/linux/package.sh "$RUNNER_TEMP/dist"
-        else
-          make build
-        fi
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@nextest
+      - uses: ./.github/actions/setup-nsh
+      - name: Check core and desktop
+        shell: bash
+        run: |
+          make lint
+          make test
+      # Packaging builds the fat-LTO release runner (~10-13 min); release.yml
+      # already packages on release, so PRs only verify lint + tests.
+      - name: Package the native desktop app
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            bash packaging/linux/package.sh "$RUNNER_TEMP/dist"
+          else
+            make build
+          fi

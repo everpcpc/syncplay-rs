@@ -186,6 +186,11 @@ impl LocalPlaybackState {
         self.pending_position.is_some()
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_pending_remote_pause(&self) -> bool {
+        self.pending_paused.is_some()
+    }
+
     fn next_token(&mut self) -> u64 {
         let token = self.next_correction_token;
         self.next_correction_token = self.next_correction_token.saturating_add(1);

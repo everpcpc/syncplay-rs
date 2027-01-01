@@ -4,7 +4,7 @@ NATIVE := $(APP)/ext/syncplay-native/Cargo.toml
 VERSION_FILES := $(APP)/nsh.json $(APP)/nsh.lock $(NATIVE) $(dir $(NATIVE))Cargo.lock
 PLATFORM := $(shell uname -s | sed -e 's/Darwin/macos/' -e 's/Linux/linux/' -e 's/^MINGW.*/windows/')
 
-.PHONY: run build format lint test
+.PHONY: run build format lint lint-core test test-core
 run:
 	cd $(APP) && nsh run
 
@@ -15,15 +15,23 @@ format:
 	cargo fmt --all
 	cargo fmt --manifest-path $(NATIVE)
 
-lint:
+lint-core:
 	cargo fmt --all -- --check
-	cargo fmt --manifest-path $(NATIVE) -- --check
 	cargo clippy --workspace --all-targets -- -D warnings
+
+# All workspaces share the root target/ directory via .cargo/config.toml, so
+# artifacts built here are reused by `nsh test` / `nsh package`.
+lint:
+	$(MAKE) lint-core
+	cargo fmt --manifest-path $(NATIVE) -- --check
 	cargo clippy --manifest-path $(NATIVE) --all-targets -- -D warnings
 	cd $(APP) && nsh check
 
-test:
+test-core:
 	cargo nextest run --workspace
+
+test:
+	$(MAKE) test-core
 	cd $(APP) && SYNCPLAY_EPHEMERAL=1 nsh test
 
 .PHONY: bump-major bump-minor bump-patch

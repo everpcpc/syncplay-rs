@@ -2,10 +2,10 @@
 name = "syncplay-server"
 version = "1.0.0"
 description = "Syncplay server written in Rust"
-authors = ["everpcpc"]
-license = "Apache-2.0"
-repository = "https://github.com/everpcpc/syncplay-rs"
-edition = "2021"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 
 [lib]
 name = "syncplay_server"
@@ -17,25 +17,25 @@ path = "src/main.rs"
 
 [dependencies]
 syncplay-core = { path = "../core" }
-tokio = { version = "1.35", features = ["full"] }
-tokio-util = { version = "0.7", features = ["codec"] }
-futures = "0.3"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-anyhow = "1.0"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+md-5.workspace = true
+sha2.workspace = true
+rand.workspace = true
+regex.workspace = true
+rustls.workspace = true
+tokio-rustls.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
-md-5 = "0.11"
 sha1 = "0.11"
-sha2 = "0.11"
-rand = "0.10"
-regex = "1.10"
 rusqlite = { version = "0.32", features = ["bundled"] }
-rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 rustls-pemfile = "2"
 
 [dev-dependencies]
 rcgen = "0.14"
-tempfile = "3.8"
+tempfile.workspace = true

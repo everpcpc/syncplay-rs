@@ -118,6 +118,12 @@ impl SimMpv {
     fn actual_paused(&self) -> bool {
         self.inner.lock().actual_paused
     }
+
+    /// What the client has actually polled from the player (as opposed to the
+    /// player's internal state, which can flip between two polls).
+    fn observed_paused(&self) -> Option<bool> {
+        self.inner.lock().state.observed_paused
+    }
 }
 
 #[async_trait::async_trait]
@@ -208,6 +214,60 @@ impl TestClient {
     fn reset_pause_notifications(&self) {
         self.pause_notifications.store(0, Ordering::SeqCst);
     }
+
+    fn has_global_state(&self) -> bool {
+        self.state.last_global_update.lock().is_some()
+    }
+
+    fn has_pending_remote_pause(&self) -> bool {
+        self.state
+            .local_playback_state
+            .lock()
+            .has_pending_remote_pause()
+    }
+
+    fn settled_paused(&self, paused: bool) -> bool {
+        self.state.client_state.get_global_state().paused == paused
+            && self.player.observed_paused() == Some(paused)
+            && !self.has_pending_remote_pause()
+    }
+}
+
+/// Poll `condition` until it holds, panicking after `limit`. Condition-based
+/// waits keep these multi-client tests reliable when nextest runs many
+/// CPU-heavy tests in parallel.
+async fn wait_until(what: &str, limit: Duration, mut condition: impl FnMut() -> bool) {
+    let deadline = Instant::now() + limit;
+    while !condition() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// Toggle the local player and wait until the room reflects it.
+///
+/// A local toggle is only reported once the 100ms player-state loop polls it;
+/// a periodic server State arriving in that window reverts the player instead
+/// (upstream has the same polling window). Under heavy CI CPU contention that
+/// window widens, so re-assert the toggle like a user would if it was reverted
+/// before ever reaching the room.
+async fn toggle_and_wait(client: &TestClient, paused: bool) {
+    let notes_before = client.pause_notification_count();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    client.player.user_set_paused(paused);
+    while client.state.client_state.get_global_state().paused != paused {
+        assert!(
+            Instant::now() < deadline,
+            "local toggle to paused={paused} never reached the room"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if client.state.client_state.get_global_state().paused != paused
+            && client.player.actual_paused() != paused
+            && client.pause_notification_count() == notes_before
+        {
+            client.player.user_set_paused(paused);
+        }
+    }
 }
 
 async fn spawn_client(server: &ServerHandle, name: &str) -> TestClient {
@@ -244,7 +304,11 @@ async fn spawn_client(server: &ServerHandle, name: &str) -> TestClient {
     .await
     .unwrap();
     spawn_player_state_loop(state.clone());
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    let connected = state.clone();
+    wait_until("client login", Duration::from_secs(5), || {
+        connected.is_connected()
+    })
+    .await;
     send_committed_file_update(
         &state,
         &CommittedMedia::new("movie.mkv", Some(1), Some(600.0)),
@@ -268,21 +332,39 @@ async fn congested_clients_pause_toggle_converges_without_storm() {
     let bob = spawn_client(&server, "bob").await;
     alice.player.set_command_delay(Duration::from_millis(800));
     bob.player.set_command_delay(Duration::from_millis(800));
-    tokio::time::sleep(Duration::from_millis(1500)).await;
 
-    alice.player.user_set_paused(false);
-    tokio::time::sleep(Duration::from_millis(2500)).await;
-    assert!(!alice.state.client_state.get_global_state().paused);
-    assert!(!bob.state.client_state.get_global_state().paused);
+    // Local player changes are only reported after the first server State.
+    wait_until("initial server State", Duration::from_secs(5), || {
+        alice.has_global_state() && bob.has_global_state()
+    })
+    .await;
+
+    // Start playing and wait until both clients have polled the playing state
+    // and finished applying the remote unpause correction.
+    toggle_and_wait(&alice, false).await;
+    wait_until(
+        "both clients settled playing",
+        Duration::from_secs(10),
+        || alice.settled_paused(false) && bob.settled_paused(false),
+    )
+    .await;
 
     alice.reset_pause_notifications();
     bob.reset_pause_notifications();
 
-    // Bob pauses, then unpauses 350ms later while both players are busy.
-    bob.player.user_set_paused(true);
-    tokio::time::sleep(Duration::from_millis(350)).await;
-    bob.player.user_set_paused(false);
-    tokio::time::sleep(Duration::from_millis(6000)).await;
+    // Bob pauses, then unpauses as soon as he observes the room pause — while
+    // Alice's congested player is still applying it.
+    toggle_and_wait(&bob, true).await;
+    toggle_and_wait(&bob, false).await;
+    wait_until(
+        "both clients converge to playing",
+        Duration::from_secs(10),
+        || alice.settled_paused(false) && bob.settled_paused(false),
+    )
+    .await;
+    // Stay quiet for a couple of server State intervals to catch any late
+    // oscillation before asserting.
+    tokio::time::sleep(Duration::from_millis(2200)).await;
 
     assert_eq!(
         alice.pause_notification_count(),
@@ -313,17 +395,31 @@ async fn slow_player_remote_pause_converges_with_single_flip() {
     let alice = spawn_client(&server, "alice").await;
     let bob = spawn_client(&server, "bob").await;
     bob.player.set_command_delay(Duration::from_millis(600));
-    tokio::time::sleep(Duration::from_millis(1500)).await;
 
-    alice.player.user_set_paused(false);
-    tokio::time::sleep(Duration::from_millis(2000)).await;
-    assert!(!alice.state.client_state.get_global_state().paused);
+    wait_until("initial server State", Duration::from_secs(5), || {
+        alice.has_global_state() && bob.has_global_state()
+    })
+    .await;
+
+    toggle_and_wait(&alice, false).await;
+    wait_until(
+        "both clients settled playing",
+        Duration::from_secs(10),
+        || alice.settled_paused(false) && bob.settled_paused(false),
+    )
+    .await;
 
     alice.reset_pause_notifications();
     bob.reset_pause_notifications();
 
-    alice.player.user_set_paused(true);
-    tokio::time::sleep(Duration::from_millis(4000)).await;
+    toggle_and_wait(&alice, true).await;
+    wait_until(
+        "both clients converge to paused",
+        Duration::from_secs(10),
+        || alice.settled_paused(true) && bob.settled_paused(true),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(2200)).await;
 
     assert_eq!(alice.pause_notification_count(), 1);
     assert_eq!(bob.pause_notification_count(), 1);
@@ -341,13 +437,23 @@ async fn chat_readiness_and_playlist_work_against_rust_server() {
     let server = start_test_server().await;
     let alice = spawn_client(&server, "alice").await;
     let bob = spawn_client(&server, "bob").await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
 
     // Both users see each other in the room.
-    let users = alice.state.client_state.get_users_in_room("room");
-    assert!(users.iter().any(|u| u.username == "bob"));
-    let users = bob.state.client_state.get_users_in_room("room");
-    assert!(users.iter().any(|u| u.username == "alice"));
+    wait_until("user list exchange", Duration::from_secs(5), || {
+        alice
+            .state
+            .client_state
+            .get_users_in_room("room")
+            .iter()
+            .any(|u| u.username == "bob")
+            && bob
+                .state
+                .client_state
+                .get_users_in_room("room")
+                .iter()
+                .any(|u| u.username == "alice")
+    })
+    .await;
 
     // Alice publishes a playlist; Bob receives it.
     for item in ["ep1.mkv", "ep2.mkv"] {
@@ -360,11 +466,11 @@ async fn chat_readiness_and_playlist_work_against_rust_server() {
         .await
         .unwrap();
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(
-        bob.state.playback.snapshot().playlist_items,
-        vec!["ep1.mkv".to_string(), "ep2.mkv".to_string()]
-    );
+    wait_until("bob receives the playlist", Duration::from_secs(5), || {
+        bob.state.playback.snapshot().playlist_items
+            == vec!["ep1.mkv".to_string(), "ep2.mkv".to_string()]
+    })
+    .await;
 
     server.shutdown().await;
 }
