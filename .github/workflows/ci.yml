@@ -72,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest","ubuntu-24.04-arm","macos-latest","windows-latest"]') || fromJSON('["ubuntu-latest","ubuntu-24.04-arm","macos-latest"]') }}
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest","ubuntu-24.04-arm","macos-latest","windows-latest"]') || fromJSON('["ubuntu-latest","macos-latest"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
