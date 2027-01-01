@@ -41,14 +41,24 @@ export function Spinner() {
     </View>
   );
 }
-export function Avatar(p: { name: string }) {
+export function Avatar(p: { name: string; ready?: boolean }) {
   const colors = ["#6759db", "#b44574", "#107c85", "#b95138", "#3d69ce"];
   return (
-    <View
-      class="w-9 h-9 rounded-full items-center justify-center"
-      style={{ backgroundColor: colors[(p.name.codePointAt(0) ?? 0) % colors.length] }}
-    >
-      <Text class="text-sm text-white font-bold">{Array.from(p.name)[0]?.toUpperCase()}</Text>
+    <View class="w-9 h-9">
+      <View
+        class="w-9 h-9 rounded-full items-center justify-center"
+        style={{ backgroundColor: colors[(p.name.codePointAt(0) ?? 0) % colors.length] }}
+      >
+        <Text class="text-sm text-white font-bold">{Array.from(p.name)[0]?.toUpperCase()}</Text>
+      </View>
+      {p.ready !== undefined && (
+        <View
+          class={
+            "absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-background " +
+            (p.ready ? "bg-success" : "bg-slate-400")
+          }
+        />
+      )}
     </View>
   );
 }
@@ -100,9 +110,7 @@ export function Action(p: {
       }}
       class={
         "flex-row gap-2 rounded-xl items-center justify-center focus-visible:ring-2 disabled:opacity-40 " +
-        (reduceMotion()
-          ? ""
-          : "transition duration-150 ease-out active:scale-95 hover:-translate-y-0.5 ") +
+        (reduceMotion() ? "" : "transition duration-150 ease-out ") +
         (p.large ? "h-12 " : p.small ? "h-8 " : "h-10 ") +
         (p.label ? (p.small ? "px-3 " : "px-4 ") : p.small ? "w-8 " : "w-10 ") +
         (p.primary
