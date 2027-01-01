@@ -1,4 +1,4 @@
-"""Keep the desktop manifest, CLI and local dependency locks in step."""
+"""Keep the desktop manifest, CLI, server crate and dependency locks in step."""
 
 import json
 import re
@@ -7,8 +7,10 @@ from pathlib import Path
 
 
 def update_version(part):
-    desktop = Path(__file__).resolve().parents[1] / "apps/desktop"
+    root = Path(__file__).resolve().parents[1]
+    desktop = root / "apps/desktop"
     native = desktop / "ext/syncplay-native"
+    server = root / "crates/server/Cargo.toml"
     manifest = desktop / "nsh.json"
     lock = desktop / "nsh.lock"
     config = json.loads(manifest.read_text())
@@ -30,6 +32,16 @@ def update_version(part):
         text, count = re.subn(
             rf'(?m)^name = "syncplay-native"\nversion = "{re.escape(current)}"$',
             f'name = "syncplay-native"\nversion = "{version}"',
+            path.read_text(),
+        )
+        if count != 1:
+            raise SystemExit(f"{path} is out of sync with {manifest}")
+        edits[path] = text
+    # syncplay-server's package version names its release tarballs.
+    for path in (server, root / "Cargo.lock"):
+        text, count = re.subn(
+            rf'(?m)^name = "syncplay-server"\nversion = "{re.escape(current)}"$',
+            f'name = "syncplay-server"\nversion = "{version}"',
             path.read_text(),
         )
         if count != 1:

@@ -1,7 +1,7 @@
 SHELL := bash
 APP := apps/desktop
 NATIVE := $(APP)/ext/syncplay-native/Cargo.toml
-VERSION_FILES := $(APP)/nsh.json $(APP)/nsh.lock $(NATIVE) $(dir $(NATIVE))Cargo.lock
+VERSION_FILES := $(APP)/nsh.json $(APP)/nsh.lock $(NATIVE) $(dir $(NATIVE))Cargo.lock crates/server/Cargo.toml Cargo.lock
 PLATFORM := $(shell uname -s | sed -e 's/Darwin/macos/' -e 's/Linux/linux/' -e 's/^MINGW.*/windows/')
 
 .PHONY: run build format lint lint-core test test-core test-native
