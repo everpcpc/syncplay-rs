@@ -1,5 +1,6 @@
-import { Clipboard, View, Text, Scroll, signal, computed } from "nsh";
+import { Clipboard, View, Text, Scroll, signal, computed, keymap } from "nsh";
 import {
+  type Choice,
   duration,
   Avatar,
   Welcome,
@@ -14,6 +15,7 @@ import {
   title,
   panel,
 } from "./ui";
+import { type IconName } from "./icons";
 import {
   config,
   page,
@@ -28,10 +30,51 @@ import {
   joinDraft,
   connect,
   settings,
+  leavePage,
   features,
   address,
   fail,
 } from "./session";
+
+/// A text field with an embedded history dropdown whose popup matches the
+/// field's width and opens below it instead of squeezing into the trigger.
+function ComboField(p: {
+  id: string;
+  label: string;
+  icon: IconName;
+  value: string;
+  change: (s: string) => void;
+  submit: () => void;
+  items: Choice[];
+}) {
+  const width = signal(0);
+  return (
+    <View onLayout={(e) => width.set(e.bounds.size.width)}>
+      <Field
+        id={p.id}
+        icon={p.icon}
+        value={p.value}
+        change={p.change}
+        submit={p.submit}
+        trailing={
+          p.items.length > 0 ? (
+            <Pick
+              compact
+              id={p.id + "-list"}
+              hint={p.label}
+              // Match the field's inner width; the trigger reaches the field's
+              // inner right edge so both sides line up with the field border.
+              popupWidth={width() ? Math.max(160, width() - 2) : undefined}
+              items={p.items}
+              value={p.value}
+              change={p.change}
+            />
+          ) : undefined
+        }
+      />
+    </View>
+  );
+}
 
 export function Join() {
   const server = () => joinDraft.server() ?? address(config().server);
@@ -66,14 +109,15 @@ export function Join() {
   return (
     <Welcome title={t("conn.title")} subtitle={t("conn.subtitle")}>
       <Label text={t("conn.address_label")}>
-        <View class={row}>
-          <View class="flex-1">
-            <Field id="address" icon="server" value={server()} change={changeServer} submit={join} />
-          </View>
-          <View class="w-11">
-            <Pick compact items={options()} value={server()} change={changeServer} />
-          </View>
-        </View>
+        <ComboField
+          id="address"
+          label={t("conn.address_label")}
+          icon="server"
+          value={server()}
+          change={changeServer}
+          submit={join}
+          items={options()}
+        />
       </Label>
       <Label text={t("conn.username_label")}>
         <Field
@@ -86,21 +130,15 @@ export function Join() {
         />
       </Label>
       <Label text={t("conn.room_label")}>
-        <View class={row}>
-          <View class="flex-1">
-            <Field id="room" icon="door-open" value={room()} change={joinDraft.room.set} submit={join} />
-          </View>
-          {user().room_list.length > 0 && (
-            <View class="w-11">
-              <Pick
-                compact
-                value={room()}
-                items={user().room_list.map((value) => ({ value, title: displayRoom(value) }))}
-                change={joinDraft.room.set}
-              />
-            </View>
-          )}
-        </View>
+        <ComboField
+          id="room"
+          label={t("conn.room_label")}
+          icon="door-open"
+          value={room()}
+          change={joinDraft.room.set}
+          submit={join}
+          items={user().room_list.map((value) => ({ value, title: displayRoom(value) }))}
+        />
       </Label>
       <Label text={t("conn.password_label")}>
         <Field
@@ -175,6 +213,7 @@ export function Users() {
   );
 }
 export function Rooms() {
+  keymap.bind("escape", leavePage, { when: "always" });
   const name = signal(""),
     code = signal("");
   const list = computed(() =>

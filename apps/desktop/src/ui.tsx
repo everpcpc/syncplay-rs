@@ -44,10 +44,12 @@ export function Avatar(p: { name: string; ready?: boolean }) {
       {p.ready !== undefined && (
         <View
           class={
-            "absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-background " +
-            (p.ready ? "bg-success" : "bg-slate-400")
+            "absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border-2 border-background items-center justify-center " +
+            (p.ready ? "bg-success" : "bg-muted-foreground")
           }
-        />
+        >
+          <Icon name={p.ready ? "check" : "pause"} size={10} color={token("background")} />
+        </View>
       )}
     </View>
   );
@@ -188,6 +190,7 @@ export function Field(p: {
   submit?: () => void;
   blur?: () => void;
   disabled?: boolean;
+  trailing?: JSX.Element;
 }) {
   const composing = signal(false);
   const focused = signal(false);
@@ -201,7 +204,7 @@ export function Field(p: {
     <View
       class={
         "flex-row items-center gap-2 rounded-xl border bg-background border-input focus-within:border-primary " +
-        (p.small ? "px-2.5" : "px-3") +
+        (p.small ? "px-2.5 " : p.trailing ? "pl-3 pr-0 " : "px-3 ") +
         motion()
       }
     >
@@ -251,6 +254,7 @@ export function Field(p: {
           </View>
         )}
       </View>
+      {p.trailing}
     </View>
   );
 }
@@ -261,36 +265,63 @@ export function Pick(p: {
   value: string;
   compact?: boolean;
   small?: boolean;
+  popupWidth?: number;
+  hint?: string;
   change: (s: string) => unknown;
   id?: string;
 }) {
   return (
     <Select
       testID={p.id}
+      accessibilityLabel={p.hint}
       items={p.items}
       value={p.value}
       onChange={(e) => {
         if (e.value != null) p.change(e.value);
       }}
+      align={p.compact ? "end" : "start"}
+      cover={false}
+      offset={p.compact ? 5 : 4}
       popupClass="bg-background p-1 border border-border rounded-xl"
+      popupStyle={{
+        ...(p.popupWidth ? { width: p.popupWidth } : {}),
+        boxShadow: "0 8px 24px rgba(15,18,40,0.16)",
+      }}
       itemClass="text-foreground px-3 py-2 rounded-md hover:bg-muted selected:bg-muted"
+      renderItem={(item) => (
+        <Text class="text-sm text-foreground" style={{ numberOfLines: 1 }}>
+          {item.title}
+        </Text>
+      )}
       trigger={
-        <View
-          class={
-            "flex-row items-center justify-center gap-2 rounded-xl border border-input bg-background hover:bg-muted " +
-            (p.small ? "px-2.5" : "px-3") +
-            motion()
-          }
-          style={{ height: p.small ? 34 : 42 }}
-        >
-          {p.icon && <Icon name={p.icon} size={17} />}
-          {!p.compact && (
+        p.compact ? (
+          // Fill the field's inner height and reach its right border so the
+          // end-aligned popup lines up with both edges of the field.
+          <View class="group h-10 pr-1.5 justify-center">
+            <View
+              class={
+                "w-7 h-7 rounded-lg items-center justify-center group-hover:bg-muted" + motion()
+              }
+            >
+              <Icon name="chevron-down" size={16} />
+            </View>
+          </View>
+        ) : (
+          <View
+            class={
+              "flex-row items-center justify-center gap-2 rounded-xl border border-input bg-background hover:bg-muted " +
+              (p.small ? "px-2.5" : "px-3") +
+              motion()
+            }
+            style={{ height: p.small ? 34 : 42 }}
+          >
+            {p.icon && <Icon name={p.icon} size={17} />}
             <Text style={{ numberOfLines: 1 }} class="flex-1 text-sm text-foreground">
               {p.items.find((i) => i.value === p.value)?.title ?? p.value}
             </Text>
-          )}
-          <Icon name="chevron-down" size={16} />
-        </View>
+            <Icon name="chevron-down" size={16} />
+          </View>
+        )
       }
     />
   );
