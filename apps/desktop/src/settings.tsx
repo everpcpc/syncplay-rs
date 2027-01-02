@@ -1,5 +1,15 @@
 import { Button } from "nsh/base";
-import { type JSX, type ScrollRef, token, View, Text, Scroll, signal, linkedSignal } from "nsh";
+import {
+  type JSX,
+  type ScrollRef,
+  keymap,
+  token,
+  View,
+  Text,
+  Scroll,
+  signal,
+  linkedSignal,
+} from "nsh";
 import {
   Welcome,
   Icon,
@@ -26,6 +36,7 @@ import {
   tab,
   later,
   flush,
+  leavePage,
   refreshing,
   indexTime,
   boot,
@@ -444,6 +455,8 @@ function PlayerSettings() {
   );
 }
 export function Settings() {
+  // An open Select popup and an active IME composition take Escape first.
+  keymap.bind("escape", leavePage, { when: "always" });
   let scroll: ScrollRef | undefined;
   return (
     <View class={panel + " flex-row"}>

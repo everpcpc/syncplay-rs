@@ -128,6 +128,10 @@ export const settings = (name = "player") => {
   tab.set(name);
   page.set("settings");
 };
+export function leavePage() {
+  void flush();
+  page.set("main");
+}
 export const user = () => config().user;
 export const self = () => users().find((u) => u.username === user().username);
 export const currentRoom = () => self()?.room || user().default_room;

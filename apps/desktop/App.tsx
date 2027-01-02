@@ -3,12 +3,12 @@ import { Window } from "nsh/desktop";
 import {
   start,
   quit,
-  flush,
   t,
   boot,
   user,
   page,
   settings,
+  leavePage,
   notice,
   connection,
   run,
@@ -28,10 +28,7 @@ function Main() {
   start();
   startUpdateCheck();
   const online = () => connection().connected;
-  const back = () => {
-    void flush();
-    page.set("main");
-  };
+  const back = leavePage;
   const drift = () => {
     const d = syncDrift();
     if (!d) return "";
