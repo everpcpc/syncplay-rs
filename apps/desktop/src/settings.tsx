@@ -1,9 +1,8 @@
 import { Button } from "nsh/base";
-import { createMotion, type ScrollRef, token, View, Text, Scroll, signal, linkedSignal } from "nsh";
+import { type JSX, type ScrollRef, token, View, Text, Scroll, signal, linkedSignal } from "nsh";
 import {
   Welcome,
   Icon,
-  entrance,
   motion,
   Action,
   Field,
@@ -116,66 +115,106 @@ export function Setup() {
     </Welcome>
   );
 }
-const sync = [
-  "slow_on_desync",
-  "rewind_on_desync",
-  "fastforward_on_desync",
-  "dont_slow_down_with_me",
-  "seek_threshold_rewind",
-  "seek_threshold_fastforward",
-  "slowdown_threshold",
-  "slowdown_reset_threshold",
-  "slowdown_rate",
-  "ready_at_start",
-  "pause_on_leave",
-  "unpause_action",
-  "autoplay_enabled",
-  "autoplay_min_users",
-  "autoplay_require_same_filenames",
-];
-const chat = [
-  "chat_input_enabled",
-  "chat_direct_input",
-  "chat_input_position",
-  "chat_input_font_family",
-  "chat_input_relative_font_size",
-  "chat_input_font_weight",
-  "chat_input_font_color",
-  "chat_input_font_underline",
-  "chat_output_enabled",
-  "chat_output_mode",
-  "chat_output_font_family",
-  "chat_output_relative_font_size",
-  "chat_output_font_weight",
-  "chat_output_font_underline",
-  "chat_max_lines",
-  "chat_top_margin",
-  "chat_left_margin",
-  "chat_bottom_margin",
-  "chat_move_osd",
-  "chat_osd_margin",
-  "notification_timeout",
-  "alert_timeout",
-  "chat_timeout",
-];
-const appearance = [
-  "show_osd",
-  "osd_duration",
-  "show_osd_warnings",
-  "show_slowdown_osd",
-  "show_same_room_osd",
-  "show_different_room_osd",
-  "show_non_controller_osd",
-  "show_duration_notification",
-];
-const general = [
-  "auto_connect",
-  "autosave_joins_to_list",
-  "filename_privacy_mode",
-  "filesize_privacy_mode",
-  "check_for_updates_automatically",
-  "debug",
-];
+const sections: Record<string, { title?: string; keys: string[] }[]> = {
+  sync: [
+    {
+      keys: [
+        "slow_on_desync",
+        "rewind_on_desync",
+        "fastforward_on_desync",
+        "dont_slow_down_with_me",
+      ],
+    },
+    {
+      title: "settings.section_thresholds",
+      keys: [
+        "seek_threshold_rewind",
+        "seek_threshold_fastforward",
+        "slowdown_threshold",
+        "slowdown_reset_threshold",
+        "slowdown_rate",
+      ],
+    },
+    {
+      title: "settings.section_playback",
+      keys: [
+        "ready_at_start",
+        "pause_on_leave",
+        "unpause_action",
+        "autoplay_enabled",
+        "autoplay_min_users",
+        "autoplay_require_same_filenames",
+      ],
+    },
+  ],
+  chat: [
+    {
+      title: "settings.section_input_style",
+      keys: [
+        "chat_input_enabled",
+        "chat_direct_input",
+        "chat_input_position",
+        "chat_input_font_family",
+        "chat_input_relative_font_size",
+        "chat_input_font_weight",
+        "chat_input_font_color",
+        "chat_input_font_underline",
+      ],
+    },
+    {
+      title: "settings.section_output_style",
+      keys: [
+        "chat_output_enabled",
+        "chat_output_mode",
+        "chat_output_font_family",
+        "chat_output_relative_font_size",
+        "chat_output_font_weight",
+        "chat_output_font_underline",
+        "chat_max_lines",
+      ],
+    },
+    {
+      title: "settings.section_margins",
+      keys: [
+        "chat_top_margin",
+        "chat_left_margin",
+        "chat_bottom_margin",
+        "chat_move_osd",
+        "chat_osd_margin",
+      ],
+    },
+    {
+      title: "settings.section_timeouts",
+      keys: ["notification_timeout", "alert_timeout", "chat_timeout"],
+    },
+  ],
+  appearance: [
+    {
+      keys: [
+        "show_osd",
+        "osd_duration",
+        "show_osd_warnings",
+        "show_slowdown_osd",
+        "show_same_room_osd",
+        "show_different_room_osd",
+        "show_non_controller_osd",
+        "show_duration_notification",
+      ],
+    },
+  ],
+  general: [
+    {
+      keys: [
+        "auto_connect",
+        "autosave_joins_to_list",
+        "filename_privacy_mode",
+        "filesize_privacy_mode",
+        "check_for_updates_automatically",
+        "debug",
+      ],
+    },
+  ],
+};
 const labels: Record<string, string> = {
   dont_slow_down_with_me: "dont_slow_with_me",
   seek_threshold_rewind: "seek_rewind",
@@ -211,6 +250,24 @@ const choices: Record<string, [string, string[]]> = {
   chat_output_mode: ["chat_mode_", ["chatroom", "scrolling"]],
 };
 const saved = signal("");
+function Section(p: { title?: string; children?: JSX.Element }) {
+  return (
+    <View class="gap-1.5">
+      {p.title && <Text class="text-xs font-semibold text-muted-foreground px-2">{p.title}</Text>}
+      <View class="bg-muted rounded-xl p-1 gap-0.5">{p.children}</View>
+    </View>
+  );
+}
+function SettingRow(p: { label: string; children?: JSX.Element }) {
+  return (
+    <View class="flex-row items-center justify-between gap-4 py-1.5 px-2.5" style={{ minHeight: 38 }}>
+      <Text class="text-foreground text-sm flex-1" style={{ numberOfLines: 2 }}>
+        {p.label}
+      </Text>
+      {p.children}
+    </View>
+  );
+}
 function Setting(p: { name: string }) {
   const key = p.name,
     value = () => user()[key],
@@ -219,17 +276,20 @@ function Setting(p: { name: string }) {
   if (choices[key]) {
     const [prefix, items] = choices[key];
     return (
-      <Label text={label()}>
-        <Pick
-          value={String(value())}
-          items={items.map((i) => ({ value: i, title: t("settings." + prefix + i) }))}
-          change={save}
-        />
-      </Label>
+      <SettingRow label={label()}>
+        <View style={{ width: 210 }}>
+          <Pick
+            small
+            value={String(value())}
+            items={items.map((i) => ({ value: i, title: t("settings." + prefix + i) }))}
+            change={save}
+          />
+        </View>
+      </SettingRow>
     );
   }
   if (typeof value() === "boolean" || key === "check_for_updates_automatically")
-    return <Toggle checked={value() !== false} label={label()} change={save} />;
+    return <Toggle inset checked={value() !== false} label={label()} change={save} />;
   const draft = signal(String(value())),
     numeric = typeof value() === "number";
   const change = (text: string) => {
@@ -244,9 +304,11 @@ function Setting(p: { name: string }) {
     });
   };
   return (
-    <Label text={label()}>
-      <Field id={key} value={draft()} change={change} submit={flush} />
-    </Label>
+    <SettingRow label={label()}>
+      <View style={{ width: numeric ? 96 : 210 }}>
+        <Field small numeric={numeric} id={key} value={draft()} change={change} submit={flush} />
+      </View>
+    </SettingRow>
   );
 }
 function StringList(p: { folders: boolean }) {
@@ -344,21 +406,30 @@ function PlayerSettings() {
           }}
         />
       </Label>
-      <Toggle
-        label={t(user().shared_playlist_enabled ? "playlist.shared_on" : "playlist.shared_off")}
-        checked={user().shared_playlist_enabled}
-        change={(v) => patch("shared_playlist_enabled", v)}
-      />
-      <StringList folders />
-      <Label text={t("playlist.scan_timeout")}>
-        <Field
-          value={timeout()}
-          change={(v) => {
-            timeout.set(v);
-            later("timeout", () => patch("media_index_timeout_seconds", Number(v), "player"));
-          }}
+      <Section>
+        <Toggle
+          inset
+          label={t(user().shared_playlist_enabled ? "playlist.shared_on" : "playlist.shared_off")}
+          checked={user().shared_playlist_enabled}
+          change={(v) => patch("shared_playlist_enabled", v)}
         />
-      </Label>
+      </Section>
+      <StringList folders />
+      <Section>
+        <SettingRow label={t("playlist.scan_timeout")}>
+          <View style={{ width: 96 }}>
+            <Field
+              small
+              numeric
+              value={timeout()}
+              change={(v) => {
+                timeout.set(v);
+                later("timeout", () => patch("media_index_timeout_seconds", Number(v), "player"));
+              }}
+            />
+          </View>
+        </SettingRow>
+      </Section>
       <Action
         disabled={refreshing()}
         label={
@@ -373,12 +444,9 @@ function PlayerSettings() {
   );
 }
 export function Settings() {
-  const fields: Record<string, string[]> = { sync, chat, appearance, general };
-  const enter = entrance();
-  const slide = createMotion();
   let scroll: ScrollRef | undefined;
   return (
-    <View class={panel + " flex-row"} style={enter}>
+    <View class={panel + " flex-row"}>
       <View class="border-r border-border px-4 py-6 gap-2" style={{ width: 212 }}>
         <Text class="text-xl pl-3 mb-4 font-bold text-foreground">{t("settings.title")}</Text>
         {(
@@ -403,11 +471,6 @@ export function Settings() {
               void flush();
               tab.set(name);
               scroll?.scrollTo({ y: 0, animated: false });
-              void slide.play({
-                keyframes: { opacity: [0.35, 1], translateX: [9, 0] },
-                duration: 210,
-                easing: "easeOut",
-              });
             }}
           >
             <Icon name={icon} color={token(tab() === name ? "accent-foreground" : "muted-foreground")} />
@@ -429,31 +492,46 @@ export function Settings() {
           </Text>
         </View>
       </View>
-      <Scroll ref={(node) => (scroll = node)} class="flex-1" contentClass="items-center py-7">
-        <View class="gap-3" style={{ ...slide.style, width: "88%", maxWidth: 680 }}>
-          <Text class="text-2xl font-bold text-foreground mb-3">{t("settings.tab_" + tab())}</Text>
+      <Scroll ref={(node) => (scroll = node)} class="flex-1" contentClass="items-center py-6">
+        <View class="gap-4" style={{ width: "88%", maxWidth: 680 }}>
+          <Text class="text-2xl font-bold text-foreground">{t("settings.tab_" + tab())}</Text>
           {tab() === "player" ? (
             <PlayerSettings />
           ) : (
-            <View class="gap-3">
+            <View class="gap-4">
               {tab() === "general" && (
-                <View class="gap-3">
-                  <Language />
-                  <View class="flex-row items-center justify-between px-2 py-1">
+                <Section>
+                  <SettingRow label={t("settings.language")}>
+                    <View style={{ width: 210 }}>
+                      <Pick
+                        small
+                        icon="languages"
+                        items={langs.map(([value, title]) => ({ value, title }))}
+                        value={user().language}
+                        change={(v) => patch("language", v)}
+                      />
+                    </View>
+                  </SettingRow>
+                  <View class="flex-row items-center justify-between px-2.5 py-1">
                     <Text class={muted}>v{boot.version}</Text>
                     <Updates />
                   </View>
-                </View>
+                </Section>
               )}
-              {tab() === "appearance" && (
-                <Toggle
-                  label={t("root.theme_dark")}
-                  checked={user().theme === "dark"}
-                  change={(v) => patch("theme", v ? "dark" : "light")}
-                />
-              )}
-              {(fields[tab()] ?? []).map((key) => (
-                <Setting name={key} />
+              {(sections[tab()] ?? []).map((group, index) => (
+                <Section title={group.title ? t(group.title) : undefined}>
+                  {tab() === "appearance" && index === 0 && (
+                    <Toggle
+                      inset
+                      label={t("root.theme_dark")}
+                      checked={user().theme === "dark"}
+                      change={(v) => patch("theme", v ? "dark" : "light")}
+                    />
+                  )}
+                  {group.keys.map((key) => (
+                    <Setting name={key} />
+                  ))}
+                </Section>
               ))}
             </View>
           )}

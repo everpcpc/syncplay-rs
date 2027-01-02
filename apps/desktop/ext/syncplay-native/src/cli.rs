@@ -72,7 +72,23 @@ pub enum ParseOutcome {
 }
 
 pub fn parse_env() -> Result<ParseOutcome, String> {
-    parse(std::env::args_os().skip(1))
+    let dev_host = std::env::var_os("NSH_DEV_APP_DIR").is_some();
+    parse(app_args(std::env::args_os().skip(1), dev_host))
+}
+
+/// Under the NSH development host (`nsh run`), the host's own flags
+/// (`--dev-server`, `--app-id`, ...) come first and the app's arguments follow `--`.
+fn app_args(args: impl IntoIterator<Item = OsString>, dev_host: bool) -> Vec<OsString> {
+    let mut args = args.into_iter();
+    if !dev_host {
+        return args.collect();
+    }
+    for arg in args.by_ref() {
+        if arg == "--" {
+            break;
+        }
+    }
+    args.collect()
 }
 
 pub fn help() -> &'static str {
@@ -298,5 +314,46 @@ mod tests {
         assert!(parse([OsString::from("--no-gui")]).is_err());
         assert!(parse([OsString::from("--host=localhost:invalid")]).is_err());
         assert!(parse([OsString::from("--"), OsString::from("--fullscreen")]).is_err());
+    }
+
+    #[test]
+    fn dev_host_flags_are_skipped_before_the_separator() {
+        let host = [
+            "--dev-server",
+            "ws://127.0.0.1:8790/ws",
+            "--name",
+            "Syncplay",
+            "--app-id",
+            "com.everpcpc.syncplay",
+            "-ApplePersistenceIgnoreState",
+            "YES",
+            "--headless",
+            "--",
+        ];
+        let bare = app_args(host.iter().map(OsString::from), true);
+        assert!(bare.is_empty());
+        let ParseOutcome::Launch(defaults) = parse(bare).unwrap() else {
+            panic!("unexpected early exit");
+        };
+        assert_eq!(defaults, LaunchOptions::default());
+
+        let with_args = app_args(
+            host.iter()
+                .copied()
+                .chain(["-n", "alice", "video.mkv", "--", "--fullscreen"])
+                .map(OsString::from),
+            true,
+        );
+        let ParseOutcome::Launch(parsed) = parse(with_args).unwrap() else {
+            panic!("unexpected early exit");
+        };
+        assert_eq!(parsed.username.as_deref(), Some("alice"));
+        assert!(
+            parsed
+                .media
+                .as_deref()
+                .is_some_and(|m| m.ends_with("video.mkv"))
+        );
+        assert_eq!(parsed.player_args, ["--fullscreen"]);
     }
 }

@@ -1,5 +1,4 @@
 import {
-  createMotion,
   token,
   reduceMotion,
   Text,
@@ -12,7 +11,7 @@ import {
   type ListRef,
 } from "nsh";
 import { ResizablePanel, ResizablePanelGroup } from "nsh/base";
-import { Action, Avatar, Icon, Field, duration, muted, panel, entrance, motion, title } from "./ui";
+import { Action, Avatar, Icon, Field, duration, muted, panel, motion, title } from "./ui";
 import {
   chatDraft,
   indexTime,
@@ -34,8 +33,6 @@ import {
 import { Users } from "./rooms";
 
 function Chat() {
-  const enter = entrance(45);
-  const changeFilter = createMotion();
   const filter = signal("all"),
     draft = chatDraft,
     unread = signal(false);
@@ -60,7 +57,7 @@ function Chat() {
     if (!(await run({ op: "chat", text })) && !draft()) draft.set(text);
   }
   return (
-    <View class={panel} style={enter}>
+    <View class={panel}>
       <View class="flex-row gap-1 items-center px-3.5 py-2 border-b border-border">
         <Icon name="message-circle" size={19} />
         <View class="w-1" />
@@ -72,12 +69,6 @@ function Chat() {
             selected={filter() === f}
             click={() => {
               atEnd = true;
-              if (filter() !== f)
-                void changeFilter.play({
-                  keyframes: { opacity: [0.45, 1], translateY: [4, 0] },
-                  duration: 165,
-                  easing: "easeOut",
-                });
               filter.set(f);
               bottom();
             }}
@@ -86,7 +77,6 @@ function Chat() {
       </View>
       <List
         class="flex-1"
-        style={changeFilter.style}
         each={chat()}
         ref={(node) => (list = node)}
         initialScrollAtEnd
@@ -175,7 +165,6 @@ function Chat() {
   );
 }
 function Queue() {
-  const enter = entrance(110);
   const compact = signal(false);
   const items = () => playlist().items;
   const available = signal<{ items: string[]; rows: boolean[] }>({ items: [], rows: [] });
@@ -216,7 +205,6 @@ function Queue() {
     <View
       testID="queue"
       onLayout={(e) => compact.set(e.bounds.size.height < 230)}
-      style={enter}
       class={panel}
       onFileDrop={(e) => add(e.uris)}
     >

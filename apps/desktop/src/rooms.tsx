@@ -4,7 +4,6 @@ import {
   Avatar,
   Welcome,
   Icon,
-  entrance,
   Action,
   Field,
   Label,
@@ -134,9 +133,8 @@ export function Join() {
   );
 }
 export function Users() {
-  const enter = entrance(80);
   return (
-    <View class={panel} style={enter}>
+    <View class={panel}>
       <View class="flex-row items-center border-b border-border px-3.5 py-2 gap-2">
         <Icon name="users" />
         <Text class={"flex-1 " + title} style={{ numberOfLines: 1 }}>
@@ -177,7 +175,6 @@ export function Users() {
   );
 }
 export function Rooms() {
-  const enter = entrance();
   const name = signal(""),
     code = signal("");
   const list = computed(() =>
@@ -198,7 +195,7 @@ export function Rooms() {
     <Scroll class="flex-1" contentClass="items-center">
       <View
         class="bg-background rounded-2xl border border-border p-7 gap-5"
-        style={{ ...enter, width: "95%", maxWidth: 900 }}
+        style={{ width: "95%", maxWidth: 900 }}
       >
         <Text class="text-2xl font-bold text-foreground">{t("rooms.connect_title")}</Text>
         <View class={row}>
