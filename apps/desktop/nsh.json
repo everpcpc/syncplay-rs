@@ -1,8 +1,8 @@
 {
   "name": "Syncplay",
   "id": "com.everpcpc.syncplay",
-  "version": "1.1.2",
-  "build": 4,
+  "version": "1.1.3",
+  "build": 5,
   "dependencies": {
     "syncplay-native": {
       "path": "ext/syncplay-native"
