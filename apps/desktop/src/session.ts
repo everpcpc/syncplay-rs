@@ -174,15 +174,23 @@ export async function run(action: Action): Promise<boolean> {
     return false;
   }
 }
+let connectingTimer: number | undefined;
+function setConnecting(value: boolean) {
+  clearTimeout(connectingTimer);
+  connectingTimer = undefined;
+  connecting.set(value);
+  // A server that accepts TCP and then goes silent before Hello never emits a
+  // status change, so cap how long the Join button stays disabled.
+  if (value) connectingTimer = setTimeout(() => connecting.set(false), 15_000);
+}
 export async function connect(action: Extract<Action, { op: "connect" }> | { op: "autoConnect" }) {
   if (connecting() || connection().connected) return;
-  connecting.set(true);
+  setConnecting(true);
   notice.set("");
-  try {
-    await run(action);
-  } finally {
-    connecting.set(false);
-  }
+  // The request resolves once TCP is up, before TLS and the server Hello
+  // finish. Keep `connecting` set until `connection-status-changed` reports the
+  // outcome so the Join button cannot fire a second attempt in between.
+  if (!(await run(action))) setConnecting(false);
 }
 export const patch = (key: string, value: unknown, section: "user" | "player" = "user") =>
   run({ op: "settings", section, patch: { [key]: value } });
@@ -203,6 +211,7 @@ function accept(e: Events) {
       setColorScheme(e.config.user.theme === "dark" ? "dark" : "light");
     }
     if (e.connection) {
+      setConnecting(false);
       if (e.connection.connected) {
         for (const field of Object.values(joinDraft)) field.set(undefined);
       } else {
@@ -270,27 +279,28 @@ export function quit() {
     .catch(fail)
     .finally(() => Application.quit());
 }
+// Desktop hosts can mount `Main` more than once (and hot reload remounts it)
+// while module state persists. The event feed and startup auto-connect must
+// stay single-shot: a second feed loop would replay every message since
+// `boot.cursor`, and a second auto-connect would race the first attempt.
+let started = false;
 export function start() {
-  let active = true;
-  cleanup(() => {
-    active = false;
-  });
-
   Application.setQuitMode("explicit");
   cleanup(Application.on("quitRequest", quit));
   cleanup(Application.on("lastWindowClosed", quit));
   cleanup(Application.on("quit", () => (quitting ? undefined : shutdown().catch(fail))));
+  if (started) return;
+  started = true;
   void (async () => {
     let cursor = boot.cursor;
-    while (active) {
+    for (;;) {
       const e: Events = JSON.parse(await Syncplay.next(cursor));
-      if (!active) break;
       cursor = e.cursor;
       accept(e);
     }
   })().catch(fail);
   void run({ op: "detect" }).then(() => {
-    if (boot.autoConnect && user().username.trim() && active) {
+    if (boot.autoConnect && user().username.trim()) {
       page.set("main");
       void connect({ op: "autoConnect" });
     }

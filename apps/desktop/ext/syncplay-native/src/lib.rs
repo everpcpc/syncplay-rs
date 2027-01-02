@@ -12,6 +12,32 @@ use serde_json::json;
 use std::sync::{Arc, OnceLock};
 use syncplay_core::{app_state::AppState, config, player::controller::spawn_player_state_loop};
 use tokio::runtime::Runtime;
+use tracing_subscriber::{
+    EnvFilter, Registry as TracingRegistry, layer::SubscriberExt, reload, util::SubscriberInitExt,
+};
+
+static LOG_FILTER: OnceLock<reload::Handle<EnvFilter, TracingRegistry>> = OnceLock::new();
+
+fn log_filter(debug: bool) -> EnvFilter {
+    // An explicit `RUST_LOG` always wins over the in-app debug setting.
+    EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        if debug {
+            EnvFilter::new("warn,syncplay_core=debug,syncplay_native=debug")
+        } else {
+            EnvFilter::new("warn")
+        }
+    })
+}
+
+/// Apply the `debug` setting (and `-d/--debug`) to the log filter at runtime.
+fn apply_log_filter(debug: bool) {
+    if std::env::var_os("RUST_LOG").is_some() {
+        return;
+    }
+    if let Some(handle) = LOG_FILTER.get() {
+        let _ = handle.reload(log_filter(debug));
+    }
+}
 
 struct Desktop {
     runtime: Runtime,
@@ -60,12 +86,12 @@ fn desktop() -> &'static Desktop {
         };
         launch.apply(&mut cfg);
         let auto_connect = launch.should_autoconnect() || cfg.user.auto_connect;
-        let _ = tracing_subscriber::fmt()
-            .with_env_filter(
-                tracing_subscriber::EnvFilter::try_from_default_env()
-                    .unwrap_or_else(|_| "warn".into()),
-            )
+        let (filter, handle) = reload::Layer::new(log_filter(cfg.user.debug));
+        let _ = tracing_subscriber::registry()
+            .with(filter)
+            .with(tracing_subscriber::fmt::layer())
             .try_init();
+        let _ = LOG_FILTER.set(handle);
         let runtime = Runtime::new().expect("Tokio runtime");
         syncplay_core::set_runtime_handle(runtime.handle().clone());
         let core = AppState::new();

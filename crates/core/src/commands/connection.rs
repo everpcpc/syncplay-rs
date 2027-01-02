@@ -787,16 +787,16 @@ pub async fn connect_to_server_state(
         username,
         room
     );
+    // A connecting session also owns startup and must not be superseded by a
+    // second explicit request. Check before announcing the attempt so a
+    // rejected duplicate never shows up in chat as a fresh connection.
+    if state.connection.lock().is_some() {
+        return Err("Already connected to a server".to_string());
+    }
     emit_system_message(
         state,
         &format!("Attempting to connect to {}:{}", host, port),
     );
-
-    // A connecting session also owns startup and must not be superseded by a
-    // second explicit request.
-    if state.connection.lock().is_some() {
-        return Err("Already connected to a server".to_string());
-    }
 
     let (room, control_password) = parse_controlled_room_input(&room);
     if let Some(password) = control_password {
@@ -4634,6 +4634,53 @@ mod lifecycle_tests {
             .players()
             .iter()
             .all(|player| player.shutdown_count() == 1));
+    }
+
+    #[tokio::test]
+    async fn duplicate_connect_request_is_rejected_without_announcing_an_attempt() {
+        let state = AppState::new();
+        let factory = Arc::new(FakePlayerFactory::default());
+        *state.fake_player_factory.lock() = Some(factory.clone());
+        *state.client_supports_tls.lock() = false;
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        state.set_event_sink(Arc::new({
+            let attempts = attempts.clone();
+            move |event, payload| {
+                if event == "chat-message-received"
+                    && payload["message"]
+                        .as_str()
+                        .is_some_and(|message| message.starts_with("Attempting to connect"))
+                {
+                    attempts.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }));
+        let server = FakeSyncplayServer::start().await.unwrap();
+
+        connect_to_server_state(
+            server.host(),
+            server.port(),
+            "alice".to_string(),
+            "room".to_string(),
+            None,
+            &state,
+        )
+        .await
+        .unwrap();
+
+        let duplicate = connect_to_server_state(
+            server.host(),
+            server.port(),
+            "alice".to_string(),
+            "room".to_string(),
+            None,
+            &state,
+        )
+        .await;
+
+        assert_eq!(duplicate.unwrap_err(), "Already connected to a server");
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        server.close();
     }
 
     #[tokio::test]

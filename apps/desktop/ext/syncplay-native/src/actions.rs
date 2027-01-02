@@ -91,7 +91,10 @@ impl Desktop {
         let _guard = self.settings.lock().await;
         let mut cfg = self.core.config.lock().clone();
         edit(&mut cfg)?;
-        config::update_config(cfg, &self.core).await
+        let debug = cfg.user.debug;
+        config::update_config(cfg, &self.core).await?;
+        super::apply_log_filter(debug);
+        Ok(())
     }
 
     async fn connect(&self, cfg: SyncplayConfig) -> Result<(), String> {
