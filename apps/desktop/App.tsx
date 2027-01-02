@@ -1,4 +1,4 @@
-import { createMotion, effect, mount, reduceMotion, Text, token, View } from "nsh";
+import { effect, mount, Text, token, View } from "nsh";
 import { Window } from "nsh/desktop";
 import {
   start,
@@ -39,20 +39,6 @@ function Main() {
       ? t("root.in_sync")
       : t(d.seconds > 0 ? "root.ahead" : "root.behind", { n: Math.abs(d.seconds).toFixed(1) });
   };
-  // Animate the latency number whenever the smoothed value steps to a new one.
-  const pingMotion = createMotion();
-  let previousRtt: number | null = null;
-  effect(() => {
-    const value = displayRtt();
-    if (value != null && previousRtt != null && value !== previousRtt && !reduceMotion()) {
-      void pingMotion.play({
-        keyframes: { opacity: [0.3, 1], translateY: [4, 0] },
-        duration: 240,
-        easing: "easeOut",
-      });
-    }
-    previousRtt = value;
-  });
   // Notices float above the content and auto-dismiss so they never shift layout.
   effect(() => {
     const message = notice();
@@ -139,7 +125,7 @@ function Main() {
         {online() && (
           <View class="flex-row items-center gap-1" style={{ width: 68 }}>
             <Icon name="signal" size={15} />
-            <Text class={muted} style={{ ...pingMotion.style, numberOfLines: 1 }}>
+            <Text class={muted} style={{ numberOfLines: 1 }}>
               {displayRtt() == null ? "–" : displayRtt() + " ms"}
             </Text>
           </View>

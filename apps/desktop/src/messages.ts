@@ -965,6 +965,13 @@ export const strings = {
     "ja": "余白",
     "fr": "Marges"
   },
+  "settings.section_timeouts": {
+    "en": "Timeouts",
+    "zh-CN": "超时",
+    "zh-TW": "逾時",
+    "ja": "タイムアウト",
+    "fr": "Délais"
+  },
   "settings.saving": {
     "en": "Saving...",
     "zh-CN": "正在保存...",

@@ -8,16 +8,6 @@ export const panel = "flex-1 bg-background rounded-2xl border border-border over
 export const muted = "text-muted-foreground text-sm";
 export const title = "text-foreground text-base font-semibold";
 export const motion = () => (reduceMotion() ? "" : " transition duration-150 ease-out");
-export function entrance(delay = 0) {
-  return createMotion({
-    enter: {
-      keyframes: { opacity: [0, 1], translateY: [12, 0] },
-      duration: 270,
-      delay,
-      easing: [0.18, 0.8, 0.27, 1],
-    },
-  }).style;
-}
 export function Icon(p: { name: IconName; size?: number; color?: string }) {
   return (
     <Image
@@ -134,42 +124,8 @@ export function Action(p: {
     </Button>
   );
 }
-function NightSky() {
-  // Animate only the tiny highlights, leaving the backdrop and form at rest.
-  return (
-    <View class="absolute inset-0" style={{ pointerEvents: "none" }}>
-      {[
-        [16, 14],
-        [48, 8],
-        [73, 18],
-        [36, 28],
-        [89, 10],
-      ].map(([x, y], i) => {
-        const glint = createMotion({
-          enter: {
-            keyframes: { opacity: [0.15, 0.94, 0.15], scale: [0.7, 1.15, 0.7] },
-            duration: 680 + i * 55,
-            delay: i * 75,
-            easing: "easeInOut",
-          },
-        });
-        return (
-          <View
-            class="absolute items-center justify-center w-3 h-3"
-            style={{ ...glint.style, left: `${x}%`, top: `${y}%` }}
-          >
-            <View class="absolute bg-white rounded-full" style={{ width: 1, height: 7 }} />
-            <View class="absolute bg-white rounded-full" style={{ width: 6, height: 1 }} />
-          </View>
-        );
-      })}
-    </View>
-  );
-}
 export function Welcome(p: { title: string; subtitle: string; children?: JSX.Element }) {
   const compact = signal(false);
-  const enter = entrance();
-  const reveal = entrance(65);
   return (
     <View
       class="flex-1 items-center justify-center"
@@ -178,7 +134,6 @@ export function Welcome(p: { title: string; subtitle: string; children?: JSX.Ele
       <View
         class="flex-row bg-background border border-border rounded-3xl overflow-hidden"
         style={{
-          ...enter,
           width: "96%",
           maxWidth: 932,
           height: compact() ? "100%" : "96%",
@@ -188,7 +143,6 @@ export function Welcome(p: { title: string; subtitle: string; children?: JSX.Ele
       >
         <View class="flex-1 overflow-hidden justify-end" style={{ backgroundColor: "#10132f" }}>
           <Image src={dusk} class="absolute inset-0 w-full h-full" style={{ objectFit: "cover" }} />
-          {!reduceMotion() && <NightSky />}
           <View
             class={compact() ? "gap-2 p-6 pt-14" : "gap-2 p-8 pt-16"}
             style={{
@@ -207,9 +161,7 @@ export function Welcome(p: { title: string; subtitle: string; children?: JSX.Ele
           style={{ width: "54%" }}
           contentClass={compact() ? "grow justify-center px-6 py-3" : "grow justify-center px-9 py-7"}
         >
-          <View class={compact() ? "gap-2" : "gap-4"} style={reveal}>
-            {p.children}
-          </View>
+          <View class={compact() ? "gap-2" : "gap-4"}>{p.children}</View>
         </Scroll>
       </View>
     </View>
@@ -231,38 +183,74 @@ export function Field(p: {
   placeholder?: string;
   masked?: boolean;
   multi?: boolean;
+  small?: boolean;
+  numeric?: boolean;
   submit?: () => void;
   blur?: () => void;
   disabled?: boolean;
 }) {
   const composing = signal(false);
+  const focused = signal(false);
+  // On macOS, native NSTextField overlays are not repositioned mid-scroll,
+  // making inputs look empty until scrolling settles. Mirror the resting value
+  // with a GPU-drawn Text while unfocused so it scrolls with the field border.
+  const mirror = () => !focused() && !p.multi;
+  const shown = () =>
+    p.value ? (p.masked ? "•".repeat(Array.from(p.value).length) : p.value) : (p.placeholder ?? "");
   return (
     <View
       class={
-        "flex-row items-center gap-2 px-3 rounded-xl border bg-background border-input focus-within:border-primary" +
+        "flex-row items-center gap-2 rounded-xl border bg-background border-input focus-within:border-primary " +
+        (p.small ? "px-2.5" : "px-3") +
         motion()
       }
     >
-      {p.icon && <Icon name={p.icon} size={17} />}
-      <Input
-        testID={p.id}
-        class={
-          "flex-1 text-sm text-foreground placeholder:text-muted-foreground " +
-          (p.multi ? "h-20 py-2" : "h-10")
-        }
-        value={p.value}
-        readonly={p.disabled}
-        masked={p.masked}
-        placeholder={p.placeholder}
-        multiline={p.multi}
-        autoCorrect={false}
-        onCompositionChange={(e) => composing.set(e.composing)}
-        onChange={(e) => p.change(e.value)}
-        onBlur={p.blur}
-        onSubmit={() => {
-          if (!composing()) p.submit?.();
-        }}
-      />
+      {p.icon && <Icon name={p.icon} size={p.small ? 15 : 17} />}
+      <View class="flex-1">
+        <Input
+          testID={p.id}
+          class={
+            "w-full text-sm text-foreground placeholder:text-muted-foreground " +
+            (p.multi ? "h-20 py-2" : p.small ? "h-8" : "h-10") +
+            (p.numeric ? " text-right" : "")
+          }
+          style={mirror() ? { color: "transparent" } : undefined}
+          value={p.value}
+          readonly={p.disabled}
+          masked={p.masked}
+          placeholder={mirror() ? undefined : p.placeholder}
+          multiline={p.multi}
+          autoCorrect={false}
+          onFocus={() => focused.set(true)}
+          onCompositionChange={(e) => composing.set(e.composing)}
+          onChange={(e) => p.change(e.value)}
+          onBlur={() => {
+            focused.set(false);
+            p.blur?.();
+          }}
+          onSubmit={() => {
+            if (!composing()) p.submit?.();
+          }}
+        />
+        {mirror() && (
+          <View
+            accessible={false}
+            class="absolute inset-0 justify-center"
+            style={{ pointerEvents: "none" }}
+          >
+            <Text
+              style={{ numberOfLines: 1 }}
+              class={
+                "text-sm " +
+                (p.numeric ? "text-right " : "") +
+                (p.value ? "text-foreground" : "text-muted-foreground")
+              }
+            >
+              {shown()}
+            </Text>
+          </View>
+        )}
+      </View>
     </View>
   );
 }
@@ -272,6 +260,7 @@ export function Pick(p: {
   items: Choice[];
   value: string;
   compact?: boolean;
+  small?: boolean;
   change: (s: string) => unknown;
   id?: string;
 }) {
@@ -288,10 +277,11 @@ export function Pick(p: {
       trigger={
         <View
           class={
-            "flex-row items-center justify-center gap-2 rounded-xl border border-input bg-background px-3 hover:bg-muted" +
+            "flex-row items-center justify-center gap-2 rounded-xl border border-input bg-background hover:bg-muted " +
+            (p.small ? "px-2.5" : "px-3") +
             motion()
           }
-          style={{ height: 42 }}
+          style={{ height: p.small ? 34 : 42 }}
         >
           {p.icon && <Icon name={p.icon} size={17} />}
           {!p.compact && (
@@ -305,14 +295,23 @@ export function Pick(p: {
     />
   );
 }
-export function Toggle(p: { label: string; checked: boolean; change: (value: boolean) => unknown }) {
+export function Toggle(p: {
+  label: string;
+  checked: boolean;
+  inset?: boolean;
+  change: (value: boolean) => unknown;
+}) {
   return (
     <Button
       role="switch"
       accessibilityLabel={p.label}
       accessibilityState={{ checked: p.checked }}
       onPress={() => p.change(!p.checked)}
-      class={"flex-row items-center gap-3 py-3 px-2 rounded-xl hover:bg-muted" + motion()}
+      class={
+        "flex-row items-center gap-3 py-2 px-2.5 rounded-lg " +
+        (p.inset ? "hover:bg-background" : "hover:bg-muted") +
+        motion()
+      }
     >
       <Text class="text-foreground text-sm flex-1">{p.label}</Text>
       <View
