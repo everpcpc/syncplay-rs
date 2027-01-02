@@ -9,6 +9,7 @@ struct PendingCorrection<T> {
     token: u64,
     target: T,
     after_generation: u64,
+    started_at: Instant,
     command_succeeded: bool,
     target_observed: bool,
     deadline: Option<Instant>,
@@ -17,6 +18,23 @@ struct PendingCorrection<T> {
 impl<T> PendingCorrection<T> {
     fn is_active_at(&self, now: Instant) -> bool {
         !self.command_succeeded || self.deadline.is_some_and(|deadline| now < deadline)
+    }
+}
+
+impl PendingCorrection<f64> {
+    /// Whether `global_position` at `now` is still the playback-drifted
+    /// continuation of this correction's target.
+    ///
+    /// A playing room advances `global_position` by roughly the elapsed time
+    /// since the correction was issued, so an observation near `global_position`
+    /// can confirm a seek whose landing drifted past the suppression threshold.
+    /// If the room's position instead jumped (for example another client
+    /// unpaused from a different position), `global_position` may coincide with
+    /// where the player was *already* sitting before the seek was applied, and
+    /// must not confirm the correction.
+    fn global_tracks_target(&self, global_position: f64, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(self.started_at).as_secs_f64();
+        (global_position - self.target).abs() <= elapsed + REMOTE_SEEK_SUPPRESSION_THRESHOLD
     }
 }
 
@@ -68,11 +86,21 @@ impl LocalPlaybackState {
     }
 
     pub fn begin_remote_position(&mut self, position: f64, after_generation: u64) -> u64 {
+        self.begin_remote_position_at(position, after_generation, Instant::now())
+    }
+
+    fn begin_remote_position_at(
+        &mut self,
+        position: f64,
+        after_generation: u64,
+        now: Instant,
+    ) -> u64 {
         let token = self.next_token();
         self.pending_position = Some(PendingCorrection {
             token,
             target: position,
             after_generation,
+            started_at: now,
             command_succeeded: false,
             target_observed: false,
             deadline: None,
@@ -114,6 +142,7 @@ impl LocalPlaybackState {
             token,
             target: paused,
             after_generation,
+            started_at: Instant::now(),
             command_succeeded: false,
             target_observed: false,
             deadline: None,
@@ -267,8 +296,9 @@ impl LocalPlaybackState {
                 if observed_after_command {
                     let reached_target = (observed_position - pending.target).abs()
                         <= REMOTE_SEEK_SUPPRESSION_THRESHOLD
-                        || (observed_position - global_position).abs()
-                            <= REMOTE_SEEK_SUPPRESSION_THRESHOLD;
+                        || (pending.global_tracks_target(global_position, now)
+                            && (observed_position - global_position).abs()
+                                <= REMOTE_SEEK_SUPPRESSION_THRESHOLD);
                     if reached_target {
                         pending.target_observed = true;
                         accept_position = true;
@@ -370,6 +400,30 @@ impl LocalPlaybackState {
                 },
             )
         })
+    }
+
+    /// Position to report alongside a local change on the other axis (e.g. a
+    /// local pause toggle while a remote seek is still in flight). Mirrors
+    /// upstream's optimistically-updated position cache: an observation taken
+    /// before the pending seek landed must not move the room's position.
+    pub fn reported_position(&self, observed_position: f64, global_position: f64) -> f64 {
+        if self.pending_position.is_some() {
+            global_position
+        } else {
+            observed_position
+        }
+    }
+
+    /// Pause state to report alongside a local change on the other axis (e.g. a
+    /// local seek while a remote pause/unpause is still being applied). Mirrors
+    /// upstream's optimistically-updated `_paused` cache: a stale pre-correction
+    /// observation must not flip the room's pause state.
+    pub fn reported_paused(&self, observed_paused: bool, global_paused: bool) -> bool {
+        if self.pending_paused.is_some() {
+            global_paused
+        } else {
+            observed_paused
+        }
     }
 
     pub fn compute_seeked(&self, position: f64, global_position: f64) -> bool {
@@ -663,6 +717,78 @@ mod tests {
         assert!(state.pending_paused.is_some());
         state.cancel_remote_pause(current);
         assert!(state.pending_paused.is_none());
+    }
+
+    #[test]
+    fn pre_seek_observation_does_not_confirm_correction_after_room_position_jump() {
+        let start = Instant::now();
+        let mut state = LocalPlaybackState::new();
+        // The player is paused at 10s when the room's first State seeks it to 0s.
+        assert_eq!(
+            update(&mut state, 10.0, true, 10.0, true, 1, 1, 0.0, true, start),
+            (false, false)
+        );
+        let token = state.begin_remote_position_at(0.0, 1, start);
+        state.complete_remote_position_at(token, start);
+
+        // Another client unpauses from 10s, jumping the room's position from 0s
+        // to 10s while the seek to 0s is still queued in the player. Observing
+        // the pre-seek position must not confirm the correction.
+        let after_jump = start + Duration::from_millis(120);
+        assert_eq!(
+            update(&mut state, 10.0, true, 10.0, true, 2, 1, 10.1, false, after_jump),
+            (false, false)
+        );
+        assert!(state.has_pending_remote_position());
+
+        // When the queued seek finally lands it confirms the remote correction
+        // instead of being reported as a local user seek.
+        let landed = start + Duration::from_millis(240);
+        assert_eq!(
+            update(&mut state, 0.0, false, 0.0, false, 3, 2, 10.2, false, landed),
+            (false, false)
+        );
+        assert!(!state.has_pending_remote_position());
+    }
+
+    #[test]
+    fn drifted_observation_still_confirms_correction_in_playing_room() {
+        let start = Instant::now();
+        let mut state = LocalPlaybackState::new();
+        update(
+            &mut state, 50.0, false, 50.0, false, 1, 1, 50.0, false, start,
+        );
+        let token = state.begin_remote_position_at(100.0, 1, start);
+        state.complete_remote_position_at(token, start);
+
+        // The room kept playing while the seek was applied, so both the player
+        // and the room drifted 2s past the commanded target.
+        let later = start + Duration::from_secs(2);
+        assert_eq!(
+            update(&mut state, 102.0, false, 102.0, false, 2, 1, 102.0, false, later),
+            (false, false)
+        );
+        assert!(!state.has_pending_remote_position());
+    }
+
+    #[test]
+    fn reported_axes_defer_to_pending_remote_corrections() {
+        let now = Instant::now();
+        let mut state = LocalPlaybackState::new();
+        update(&mut state, 10.0, true, 10.0, true, 1, 1, 10.0, true, now);
+        assert_eq!(state.reported_position(10.0, 10.0), 10.0);
+        assert!(state.reported_paused(true, true));
+
+        // A remote unpause is in flight: a concurrent local seek must report the
+        // room's pause state rather than the stale pre-unpause observation.
+        state.begin_remote_pause(false, 1);
+        assert!(!state.reported_paused(true, false));
+        assert_eq!(state.reported_position(42.0, 10.0), 42.0);
+
+        // Conversely, a pending remote seek must not let a local pause toggle
+        // report the pre-seek position.
+        state.begin_remote_position(0.0, 1);
+        assert_eq!(state.reported_position(10.0, 0.0), 0.0);
     }
 
     #[test]

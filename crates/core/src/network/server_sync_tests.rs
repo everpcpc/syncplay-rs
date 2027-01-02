@@ -33,6 +33,7 @@ struct SimMpvInner {
     last_advance: Instant,
     state: PlayerState,
     command_delay: Duration,
+    hold_seeks: bool,
     pending: Vec<SimMpvCmd>,
 }
 
@@ -75,6 +76,7 @@ impl SimMpv {
             last_advance: Instant::now(),
             state,
             command_delay: Duration::ZERO,
+            hold_seeks: false,
             pending: Vec::new(),
         }));
         let worker_inner = inner.clone();
@@ -86,7 +88,16 @@ impl SimMpv {
                 if next_send_at.is_some_and(|deadline| Instant::now() < deadline) {
                     continue;
                 }
-                let cmd = worker_inner.lock().pending.pop();
+                let cmd = {
+                    let mut guard = worker_inner.lock();
+                    if guard.hold_seeks
+                        && matches!(guard.pending.last(), Some(SimMpvCmd::SetPos(_)))
+                    {
+                        None
+                    } else {
+                        guard.pending.pop()
+                    }
+                };
                 let Some(cmd) = cmd else { continue };
                 next_send_at = Some(Instant::now() + Duration::from_millis(50));
                 let mut guard = worker_inner.lock();
@@ -107,6 +118,12 @@ impl SimMpv {
 
     fn set_command_delay(&self, delay: Duration) {
         self.inner.lock().command_delay = delay;
+    }
+
+    /// Hold queued seek commands in the simulated player queue, modelling an
+    /// IPC backlog that delays a remote seek past later room state updates.
+    fn set_hold_seeks(&self, hold: bool) {
+        self.inner.lock().hold_seeks = hold;
     }
 
     fn user_set_paused(&self, paused: bool) {
@@ -204,6 +221,7 @@ struct TestClient {
     state: Arc<AppState>,
     player: Arc<SimMpv>,
     pause_notifications: Arc<AtomicUsize>,
+    seek_notifications: Arc<AtomicUsize>,
 }
 
 impl TestClient {
@@ -211,8 +229,17 @@ impl TestClient {
         self.pause_notifications.load(Ordering::SeqCst)
     }
 
+    fn seek_notification_count(&self) -> usize {
+        self.seek_notifications.load(Ordering::SeqCst)
+    }
+
     fn reset_pause_notifications(&self) {
         self.pause_notifications.store(0, Ordering::SeqCst);
+    }
+
+    fn reset_notifications(&self) {
+        self.pause_notifications.store(0, Ordering::SeqCst);
+        self.seek_notifications.store(0, Ordering::SeqCst);
     }
 
     fn has_global_state(&self) -> bool {
@@ -236,12 +263,13 @@ impl TestClient {
         let global = self.state.client_state.get_global_state();
         let pending = self.has_pending_remote_pause();
         format!(
-            "{name}(global_paused={} obs={:?} actual={} pending_pause={} notes={})",
+            "{name}(global_paused={} obs={:?} actual={} pending_pause={} notes={} seeks={})",
             global.paused,
             self.player.observed_paused(),
             self.player.actual_paused(),
             pending,
             self.pause_notification_count(),
+            self.seek_notification_count(),
         )
     }
 }
@@ -284,6 +312,14 @@ async fn toggle_and_wait(client: &TestClient, paused: bool) {
 }
 
 async fn spawn_client(server: &ServerHandle, name: &str) -> TestClient {
+    spawn_client_with_player(server, name, SimMpv::new(10.0, true)).await
+}
+
+async fn spawn_client_with_player(
+    server: &ServerHandle,
+    name: &str,
+    player: Arc<SimMpv>,
+) -> TestClient {
     let state = AppState::new();
     {
         let mut config = state.config.lock();
@@ -291,20 +327,24 @@ async fn spawn_client(server: &ServerHandle, name: &str) -> TestClient {
         config.user.unpause_action = UnpauseAction::Always;
         config.user.show_osd = false;
     }
-    // Count room pause transitions exactly as a user sees them in chat.
+    // Count room pause and seek transitions exactly as a user sees them in chat.
     let pause_notifications = Arc::new(AtomicUsize::new(0));
-    let counter = pause_notifications.clone();
+    let seek_notifications = Arc::new(AtomicUsize::new(0));
+    let pause_counter = pause_notifications.clone();
+    let seek_counter = seek_notifications.clone();
     state.set_event_sink(Arc::new(move |event, payload| {
         if event == "chat-message-received" {
             if let Some(message) = payload.get("message").and_then(|m| m.as_str()) {
                 if message.contains(" paused at ") || message.ends_with(" unpaused") {
-                    counter.fetch_add(1, Ordering::SeqCst);
+                    pause_counter.fetch_add(1, Ordering::SeqCst);
+                }
+                if message.contains(" jumped from ") {
+                    seek_counter.fetch_add(1, Ordering::SeqCst);
                 }
             }
         }
     }));
 
-    let player = SimMpv::new(10.0, true);
     *state.player.lock() = Some(player.clone() as Arc<dyn PlayerBackend>);
     connect_to_server_state(
         "127.0.0.1".to_string(),
@@ -331,6 +371,7 @@ async fn spawn_client(server: &ServerHandle, name: &str) -> TestClient {
         state,
         player,
         pause_notifications,
+        seek_notifications,
     }
 }
 
@@ -421,12 +462,16 @@ async fn slow_player_remote_pause_converges_with_single_flip() {
     .await;
 
     toggle_and_wait(&alice, false).await;
-    wait_until(
-        "both clients settled playing",
-        Duration::from_secs(10),
-        || alice.settled_paused(false) && bob.settled_paused(false),
-    )
-    .await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !(alice.settled_paused(false) && bob.settled_paused(false)) {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for both clients settled playing: {} | {}",
+            alice.debug_summary("alice"),
+            bob.debug_summary("bob"),
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
     alice.reset_pause_notifications();
     bob.reset_pause_notifications();
@@ -446,6 +491,72 @@ async fn slow_player_remote_pause_converges_with_single_flip() {
     assert!(bob.state.client_state.get_global_state().paused);
     assert!(alice.player.actual_paused());
     assert!(bob.player.actual_paused());
+
+    server.shutdown().await;
+}
+
+/// Regression test for a congested player IPC queue: while Bob's initial seek
+/// to the room position is still queued in his player, Alice unpauses. Bob's
+/// pre-seek observation must not confirm that queued seek, and its eventual
+/// landing must not be reported as a local seek that yanks the room's position
+/// and flips the room back to paused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn queued_remote_seek_is_not_reported_as_local_seek_on_unpause() {
+    let server = start_test_server().await;
+    let alice = spawn_client(&server, "alice").await;
+    let bob_player = SimMpv::new(10.0, true);
+    bob_player.set_hold_seeks(true);
+    let bob = spawn_client_with_player(&server, "bob", bob_player).await;
+    bob.player.set_command_delay(Duration::from_millis(600));
+
+    wait_until("initial server State", Duration::from_secs(5), || {
+        alice.has_global_state() && bob.has_global_state()
+    })
+    .await;
+
+    alice.reset_notifications();
+    bob.reset_notifications();
+
+    // Alice unpauses while Bob's initial seek is still sitting in his player
+    // queue; Bob polls his pre-seek position before the seek is released.
+    toggle_and_wait(&alice, false).await;
+    wait_until(
+        "bob receives the room unpause",
+        Duration::from_secs(5),
+        || !bob.state.client_state.get_global_state().paused,
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    bob.player.set_hold_seeks(false);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !(alice.settled_paused(false) && bob.settled_paused(false)) {
+        assert!(
+            Instant::now() < deadline,
+            "clients did not converge to playing: {} | {}",
+            alice.debug_summary("alice"),
+            bob.debug_summary("bob"),
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+
+    assert_eq!(
+        alice.seek_notification_count(),
+        0,
+        "queued remote seek must not be broadcast as a local seek"
+    );
+    assert_eq!(
+        bob.seek_notification_count(),
+        0,
+        "queued remote seek must not be broadcast as a local seek"
+    );
+    assert_eq!(alice.pause_notification_count(), 1);
+    assert_eq!(bob.pause_notification_count(), 1);
+    assert!(!alice.state.client_state.get_global_state().paused);
+    assert!(!bob.state.client_state.get_global_state().paused);
+    assert!(!alice.player.actual_paused());
+    assert!(!bob.player.actual_paused());
 
     server.shutdown().await;
 }

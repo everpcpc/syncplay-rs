@@ -819,18 +819,39 @@ pub fn spawn_player_state_loop(state: Arc<AppState>) {
                     && state.last_global_update.lock().is_some()
                     && (local_pause_change || local_seeked)
                 {
+                    // Only the axis that changed locally reflects fresh user
+                    // intent; on the other axis a remote correction may still
+                    // be in flight, in which case the latest observation
+                    // predates that command and reporting it would move the
+                    // room's position or flip its pause state.
+                    let report_global = state.effective_global_state();
+                    let (reported_position, reported_paused) = {
+                        let local_state = state.local_playback_state.lock();
+                        (
+                            if local_seeked {
+                                observed_position
+                            } else {
+                                local_state
+                                    .reported_position(observed_position, report_global.position)
+                            },
+                            if local_pause_change {
+                                paused
+                            } else {
+                                local_state.reported_paused(paused, report_global.paused)
+                            },
+                        )
+                    };
                     let play_state = if recently_rewound(&state) || recently_advanced(&state) {
-                        let global_state = state.effective_global_state();
                         PlayState {
-                            position: global_state.position,
-                            paused,
+                            position: report_global.position,
+                            paused: reported_paused,
                             do_seek: None,
                             set_by: None,
                         }
                     } else {
                         PlayState {
-                            position: observed_position,
-                            paused,
+                            position: reported_position,
+                            paused: reported_paused,
                             do_seek: if local_seeked { Some(true) } else { None },
                             set_by: None,
                         }
