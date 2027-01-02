@@ -3,7 +3,7 @@
   "packages": [
     {
       "name": "syncplay-native",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "path": "ext/syncplay-native",
       "module": "syncplay-native"
     }
