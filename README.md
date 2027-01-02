@@ -18,23 +18,27 @@ Watch videos together with synchronized playback, a shared playlist and room cha
 
 ## Installation
 
-**Moving from 0.x to 1.0?** Quit the old client and install the new desktop app manually from [GitHub Releases](https://github.com/everpcpc/syncplay-rs/releases). You can keep using 0.x. The two versions use the same settings location.
+Download the latest build for your platform:
 
-| Platform | Install |
-| --- | --- |
-| macOS 14+ | Choose `Syncplay-arm64.dmg` for Apple silicon or `Syncplay-x86_64.dmg` for Intel. Copy Syncplay to Applications. |
-| Windows x64 | Run `Syncplay-setup.exe` for a per-user installation or extract the complete portable ZIP. Windows may warn about the unsigned executable. |
-| Linux x86_64 and ARM64 | Install the matching `.deb` or `.rpm`, or extract the tarball and run `./syncplay` alongside its `nsh` directory. Builds target Ubuntu 24.04 with GTK 4 and WebKitGTK 6. Version 1.0.0 only provides the x86_64 tarball. ARM64 and system packages start with the next release. |
+| Platform | Download | Install |
+| --- | --- | --- |
+| macOS 14+ (Apple silicon) | [Syncplay-arm64.dmg](https://github.com/everpcpc/syncplay-rs/releases/latest/download/Syncplay-arm64.dmg) | Open the DMG and copy Syncplay to Applications. |
+| macOS 14+ (Intel) | [Syncplay-x86_64.dmg](https://github.com/everpcpc/syncplay-rs/releases/latest/download/Syncplay-x86_64.dmg) | Open the DMG and copy Syncplay to Applications. |
+| Windows x64 | [Syncplay-setup.exe](https://github.com/everpcpc/syncplay-rs/releases/latest/download/Syncplay-setup.exe) · [portable ZIP](https://github.com/everpcpc/syncplay-rs/releases/latest/download/Syncplay-windows-x64.zip) | Run the installer for a per-user installation, or extract the complete portable ZIP. Windows may warn about the unsigned executable. |
+| Linux x86_64 | [Syncplay-linux-x64.tar.gz](https://github.com/everpcpc/syncplay-rs/releases/latest/download/Syncplay-linux-x64.tar.gz) | Extract the tarball and run `./syncplay` alongside its `nsh` directory, or install the `amd64` `.deb` / `x86_64` `.rpm` from the [latest release](https://github.com/everpcpc/syncplay-rs/releases/latest). |
+| Linux ARM64 | [Syncplay-linux-arm64.tar.gz](https://github.com/everpcpc/syncplay-rs/releases/latest/download/Syncplay-linux-arm64.tar.gz) | Extract the tarball and run `./syncplay` alongside its `nsh` directory, or install the `arm64` `.deb` / `aarch64` `.rpm` from the [latest release](https://github.com/everpcpc/syncplay-rs/releases/latest). |
+
+Linux builds target Ubuntu 24.04 with GTK 4 and WebKitGTK 6. To verify a download, fetch [SHA256SUMS](https://github.com/everpcpc/syncplay-rs/releases/latest/download/SHA256SUMS) alongside it and run `sha256sum --ignore-missing -c SHA256SUMS`.
 
 Install a supported player such as [mpv](https://mpv.io/). Select it on first launch, then enter a Syncplay server, username and room. Everyone in the room needs access to the media. Add your local folders under **Settings → Player** to resolve shared playlist entries.
 
+**Moving from 0.x?** Quit the old client and install the new desktop app manually. You can keep using 0.x; both versions use the same settings location.
+
 ### Updates
 
-The 1.x desktop app checks GitHub Releases on startup when enabled. You can also check from the status bar. Download the update and confirm the restart to replace the full application. For system installs such as Linux `.deb` and `.rpm`, open the release page from the app and install the matching package.
+The desktop app checks GitHub Releases on startup when enabled. You can also check from the status bar. Download the update and confirm the restart to replace the full application. For system installs such as Linux `.deb` and `.rpm`, open the release page from the app and install the matching package.
 
-The updater checks the archive size and SHA-256 against `latest.json`. Clients built after 1.0.0 also verify `latest.json.sig` with the embedded public key. The first upgrade from 1.0.0 uses the original checksum-only updater.
-
-Starting with the release after 1.0.0, portable downloads have stable names under `https://github.com/everpcpc/syncplay-rs/releases/latest/download/`. Use `Syncplay-linux-x64.tar.gz`, `Syncplay-linux-arm64.tar.gz` or `Syncplay-windows-x64.zip`. Download `SHA256SUMS` alongside the file to check it with `sha256sum --ignore-missing -c SHA256SUMS`.
+The updater checks the archive size and SHA-256 against `latest.json`, and verifies `latest.json.sig` with the embedded public key.
 
 ## Development
 
@@ -85,7 +89,7 @@ cargo build --release -p syncplay-server
 ./target/release/syncplay-server --port 8999 --salt YOURSALT --rooms-db-file rooms.db
 ```
 
-See [crates/server/README.md](crates/server/README.md) for all options, TLS setup, and a systemd example. Prebuilt Linux x64/ARM64 tarballs are attached to each release.
+See [crates/server/README.md](crates/server/README.md) for all options, TLS setup, and a systemd example. Prebuilt Linux x64/ARM64 tarballs (`syncplay-server-*`) are attached to [each release](https://github.com/everpcpc/syncplay-rs/releases/latest).
 
 ## Known Limitations
 
